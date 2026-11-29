@@ -146,15 +146,19 @@ test("startup header is one compact line and expands to bounded resource lists",
     { path: "/extensions/example/index.ts", label: "example" },
   ], "test");
   const compact = header.render(120);
-  expect(compact).toHaveLength(1);
-  expect(compact[0]).toContain("pi vtest · Context: AGENTS.md · Extensions: 2 · ctrl+o");
+  // Padded: one column on the left and a blank line below, before the first message.
+  expect(compact).toHaveLength(2);
+  expect(compact[0]).toStartWith(" ▸ pi vtest · Context: AGENTS.md · Extensions: 2 · ctrl+o");
+  expect(compact[1]).toBe("");
   header.setExpanded(true);
   const expanded = header.render(30);
   expect(expanded.join("\n")).toContain("[Context]");
   expect(expanded.join("\n")).toContain("[Extensions]");
   expect(expanded.join("\n")).toContain("a.ts");
   expect(expanded[3]).toBe("");
+  expect(expanded.at(-1)).toBe("");
   expect(expanded.every((line) => visibleWidth(line) <= 30)).toBe(true);
+  expect(header.render(1).every((line) => visibleWidth(line) <= 1)).toBe(true);
 });
 
 test("usage figures and model are coloured but keep Pi's text", () => {

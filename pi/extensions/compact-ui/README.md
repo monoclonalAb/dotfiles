@@ -4,8 +4,11 @@ This display-only extension removes routine startup prose in favor of one collap
 resource summary:
 
 ```text
-▸ pi v… · Context: AGENTS.md · Extensions: N · ctrl+o
+ ▸ pi v… · Context: AGENTS.md · Extensions: N · ctrl+o
 ```
+
+It is indented one column, like Pi's messages, and followed by a blank line so the
+first message does not touch it.
 
 Ctrl+O uses Pi's native global expansion state. Expanded mode lists every detected
 context path and extension label in separated, indented sections; collapsing returns

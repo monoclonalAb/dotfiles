@@ -200,8 +200,10 @@ export class StartupSummary {
     const summary = `${marker} ${logo}${dim(" · ")}${heading("Context:")} ${dim(contextNames)}`
       + `${dim(" · ")}${heading("Extensions:")} ${dim(String(this.extensions.length))}`
       + dim(` · ${keyText("app.tools.expand") || "ctrl+o"}`);
-    const fit = (line: string) => truncateToWidth(line, Math.max(0, width), "");
-    if (!this.expanded) return [fit(summary)];
+    // One column of left padding, as Pi's own header and messages have, and a blank line below so
+    // the first message does not touch the header.
+    const fit = (line: string) => line ? truncateToWidth(` ${line}`, Math.max(0, width), "") : "";
+    if (!this.expanded) return [fit(summary), ""];
 
     const section = (title: string, entries: string[]) => [
       heading(`[${title}]`),
@@ -212,6 +214,7 @@ export class StartupSummary {
       ...section("Context", this.contexts),
       "",
       ...section("Extensions", this.extensions.map((extension) => extension.label)),
+      "",
     ];
     return lines.map(fit);
   }
