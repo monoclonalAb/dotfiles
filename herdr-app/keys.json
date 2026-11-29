@@ -138,6 +138,8 @@
 
     "ctrl-a ;": "spaces-env.toggle",
     "ctrl-a shift-;": "spaces-env.send",
+    "ctrl-a '": "spaces-env.machine",
+    "ctrl-a shift-'": "spaces-env.machine-prev",
     "ctrl-a shift-left": "spaces-env.prev",
     "ctrl-a shift-right": "spaces-env.next",
     "cmd-alt-[": "spaces-env.prev",

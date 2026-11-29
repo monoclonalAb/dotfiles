@@ -74,19 +74,6 @@
                           "content": {
                             "mod": "spaces-tree"
                           }
-                        },
-                        {
-                          "id": "sidebar-footer",
-                          "type": "block",
-                          "content": {
-                            "mod": "workspace-chrome",
-                            "props": {
-                              "footer": true
-                            }
-                          },
-                          "size": {
-                            "px": 69
-                          }
                         }
                       ],
                       "background": "chrome",
@@ -209,8 +196,8 @@
   },
   "titlebar": "none",
   "traffic_lights": [
-    12,
-    6
+    -200,
+    -200
   ],
   "preview": "mods/spaces-tree/.layout-preview.svg",
   "toast": "toast-filter",

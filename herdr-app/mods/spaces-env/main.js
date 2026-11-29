@@ -3,27 +3,43 @@
 // active environment (click: toggle). The Spaces tree hides the other
 // environment's Spaces, except the focused one.
 //
+// It also keeps the active computer (terminal Herdr's C-a ' machine switch):
+// the Spaces tree shows one computer's Spaces at a time, and the environment
+// keys stay on that computer. Focus moves it, so C-a u reaching another
+// computer's conversation switches the view there.
+//
 //   spaces-env.toggle           the other environment's most recent Space
 //   spaces-env.send             move the current Space to the other environment
 //   spaces-env.select:<n>       the n-th Space the sidebar shows (1-9)
 //   spaces-env.next / .prev     the next / previous one the sidebar shows
+//   spaces-env.machine          the next connected computer, at the Space last used there
+//   spaces-env.machine-prev     the previous one
+//   spaces-env.machine-to:<name>  that computer ("": this one; the sidebar's headers)
 //   spaces-env.assign:<id>=<env>  for scripts (bin/herdr-import)
 //   spaces-env.status           a summary
 //
-// State: shared("spaces-env") = { active, assign: { spaceId: env }, mru }.
+// State: shared("spaces-env") = { active, assign: { spaceId: env }, mru,
+// machine: name | null (this computer), last: { machine or "": spaceId } }.
+//
+// Each computer's own Herdr app decides its Spaces' environment: every 15 s this
+// reads the other computers' spaces-env state (their shared.json) and takes what
+// changed there, and C-a : on another computer's Space tells that app too
+// (herdr-app do spaces-env.assign there). localStorage "owners" keeps what each
+// said last, so a move made here while that app was not listening stays.
 //
 // The highlight slides to the active environment (natively, on a spring); it
 // needs both labels' widths, so until they are measured the label is lit itself.
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, machines, run, notify, theme, settings, shared, setShared, nextCommand } from "herdr";
+import { spaces, machines, run, exec, notify, theme, settings, shared, setShared, nextCommand, window } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Personal/Work environments for Spaces: the rules of the terminal Herdr
 // spaces-env plugin (herdr/plugins/spaces-env/spaces_env.py), ported for the
-// app. Pure functions over { active, assign: { spaceId: env }, mru: { env: [ids] } };
-// every function returns a new state.
+// app. Pure functions over { active, assign: { spaceId: env }, mru: { env: [ids] },
+// machine, last }; every function returns a new state. A Space id names its
+// computer: "<machine>/sp…" on another one, a bare "sp…" on this one.
 
 export const ENVS = ["personal", "work"];
 export const DEFAULT_ENV = "personal";
@@ -32,8 +48,14 @@ export const title = (env) => env[0].toUpperCase() + env.slice(1);
 
 const copy = (state) => JSON.parse(JSON.stringify(state));
 
+// The computer a Space lives on: its id's machine prefix, null for this one.
+export const machineOf = (id) => (typeof id === "string" && id.includes("/") ? id.split("/")[0] : null);
+// `last` keys: the machine's name, "" for this computer.
+const slot = (machine) => machine ?? "";
+export const machineTitle = (machine) => machine ?? "This computer";
+
 export function blank() {
-  return { active: DEFAULT_ENV, assign: {}, mru: { personal: [], work: [] } };
+  return { active: DEFAULT_ENV, assign: {}, mru: { personal: [], work: [] }, machine: null, last: {} };
 }
 
 export function normalise(raw) {
@@ -45,6 +67,8 @@ export function normalise(raw) {
     const list = Array.isArray(raw.mru?.[env]) ? raw.mru[env] : [];
     state.mru[env] = [...new Set(list.filter((id) => typeof id === "string"))];
   }
+  if (typeof raw.machine === "string" && raw.machine) state.machine = raw.machine;
+  for (const [machine, id] of Object.entries(raw.last ?? {})) if (typeof id === "string") state.last[machine] = id;
   return state;
 }
 
@@ -54,6 +78,7 @@ export function normalise(raw) {
 export function reconcile(state, order, { gone = [], fresh = DEFAULT_ENV } = {}) {
   const next = copy(state);
   for (const id of gone) delete next.assign[id];
+  for (const [machine, id] of Object.entries(next.last ?? {})) if (gone.includes(id)) delete next.last[machine];
   const added = [];
   for (const id of order) {
     if (!(id in next.assign)) {
@@ -104,11 +129,13 @@ export function currentEnv(state, focusedId, order) {
   return state.active;
 }
 
-export function planToggle(state, order, focusedId) {
+// `order`: this computer's Spaces. `everywhere`: every computer's; when this one
+// has none of the other environment, its most recent Space on another computer.
+export function planToggle(state, order, focusedId, everywhere = order) {
   const from = currentEnv(state, focusedId, order);
   let next = focusedId ? touch(state, focusedId) : state;
   const dest = other(from);
-  const target = pickTarget(next, dest, order);
+  const target = pickTarget(next, dest, order) ?? pickTarget(next, dest, everywhere);
   next = { ...copy(next), active: dest };
   return { state: next, dest, target };
 }
@@ -124,18 +151,79 @@ export function planSend(state, order, id) {
   return { state: next, src, dest, remaining };
 }
 
-// The person focused a Space: it becomes its environment's most recent, and the
-// active environment follows it.
+// The person focused a Space: it becomes its environment's most recent and its
+// computer's last one, and the active environment and computer follow it.
 export function planFocused(state, id) {
   if (!id) return state;
   const next = id in state.assign ? touch(state, id) : assign(state, id, state.active);
-  return { ...next, active: next.assign[id] };
+  const machine = machineOf(id);
+  return { ...next, active: next.assign[id], machine, last: { ...next.last, [slot(machine)]: id } };
 }
 
-// Spaces the sidebar shows, in `order`: the active environment's, and the
-// focused Space wherever it belongs.
+// The Spaces of `order` on one computer.
+export function onMachine(order, machine) {
+  return order.filter((id) => machineOf(id) === (machine ?? null));
+}
+
+// The assignments another computer's app holds for its own Spaces (`raw`: its
+// shared "spaces-env"), under the ids this app gives them ("<machine>/sp…").
+// Its view of a third computer's Spaces is left out.
+export function ownerAssign(raw, machine) {
+  const out = {};
+  for (const [id, env] of Object.entries(normalise(raw).assign)) if (!id.includes("/")) out[`${machine}/${id}`] = env;
+  return out;
+}
+
+// Take another computer's assignments (`owner`) for its live Spaces (`live`).
+// What it changed since it said `seen` (or says for the first time) wins; what
+// it did not change leaves a move made here. A taken Space goes last in its
+// environment's MRU: it was not used. Returns { state, changed: [ids] }.
+export function adoptOwner(state, owner, seen = {}, live = null) {
+  let next = state;
+  const changed = [];
+  for (const [id, env] of Object.entries(owner)) {
+    if ((live && !live.has(id)) || !ENVS.includes(env) || next.assign[id] === env) continue;
+    if (seen[id] === env && id in next.assign) continue;
+    next = copy(next);
+    for (const e of ENVS) next.mru[e] = next.mru[e].filter((x) => x !== id);
+    next.assign[id] = env;
+    next.mru[env].push(id);
+    changed.push(id);
+  }
+  return { state: next, changed };
+}
+
+// Spaces the sidebar shows, in `order`: the active environment's on the active
+// computer, and the focused Space wherever it belongs.
 export function visible(state, order, focusedId) {
-  return order.filter((id) => (state.assign[id] ?? DEFAULT_ENV) === state.active || id === focusedId);
+  return order.filter((id) => ((state.assign[id] ?? DEFAULT_ENV) === state.active && machineOf(id) === (state.machine ?? null)) || id === focusedId);
+}
+
+// Where switching to `machine` lands: the Space last used there, else the most
+// recent of the active environment there, else of the other one; null when it
+// has no Spaces.
+export function machineTarget(state, machine, order) {
+  const here = onMachine(order, machine);
+  const last = state.last?.[slot(machine)];
+  if (last && here.includes(last)) return last;
+  return pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
+}
+
+// Switch computers. `computers`: this one (null) and the connected others, in
+// sidebar order; `step` +1 / -1 moves along them (wrapping), or `to` names one.
+// Returns { state, dest, target }, or { stay: true } when there is nowhere else to go.
+export function planMachine(state, order, computers, { step = 1, to } = {}) {
+  const from = state.machine ?? null;
+  let dest;
+  if (to !== undefined) dest = to || null;
+  else {
+    const list = computers.length ? computers : [null];
+    const at = list.indexOf(from);
+    // A computer that went away counts as just before this one, so +1 comes home.
+    dest = at < 0 ? (step > 0 ? list[0] : list[list.length - 1]) : list[(at + step + list.length) % list.length];
+  }
+  if (dest === from && to === undefined) return { stay: true, state, dest, target: null };
+  return { state: { ...copy(state), machine: dest }, dest, target: machineTarget(state, dest, order) };
 }
 
 // --- The mod ------------------------------------------------------------------
@@ -145,7 +233,9 @@ export const KEY = "spaces-env";
 const ORDER = "spaces-tree.order";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const machineOf = (id) => (id.includes("/") ? id.split("/")[0] : null);
+// Another computer's app state, from its home; how often it is read.
+const OWNER_FILE = ".config/herdr-app/shared.json";
+const PULL_MS = 15000;
 const PILL_GAP = 2; // px between the labels
 const PILL_SPRING = { response: 220, damping: 0.9 }; // the highlight's slide
 
@@ -153,6 +243,7 @@ export default class SpacesEnv extends View {
   init(_props, cx) {
     this.started = false;
     this.focus = null;
+    try { this.seen = JSON.parse(localStorage.getItem("owners") ?? "{}") ?? {}; } catch { this.seen = {}; }
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -160,6 +251,49 @@ export default class SpacesEnv extends View {
         cx.notify();
       }
     });
+    this.pull(cx);
+    cx.timer.every(PULL_MS, (cx) => this.pull(cx));
+  }
+
+  // Read each connected computer's own Personal/Work and take what changed there
+  // (adoptOwner). While the window is in the background, only computers not
+  // read yet.
+  pull(cx) {
+    if (this.pulling) return;
+    const due = machines().filter((m) => m.name && m.layout === "ready" && (window().active || !(m.name in this.seen))).map((m) => m.name);
+    if (!due.length) return;
+    this.pulling = true;
+    cx.spawn(async (cx) => {
+      try {
+        for (const m of due) {
+          let owner;
+          try {
+            const r = await exec("cat", [OWNER_FILE], { on: m, timeout: 10000 });
+            if (r.code !== 0) continue; // no Herdr app there: this app's choices stand
+            owner = ownerAssign(JSON.parse(r.stdout)?.[KEY], m);
+          } catch {
+            continue;
+          }
+          const live = new Set(onMachine(this.order(), m));
+          const { state, changed } = adoptOwner(normalise(shared(KEY)), owner, this.seen[m] ?? {}, live);
+          if (changed.length) setShared(KEY, state);
+          // Only live ones count as seen: one still loading here is taken once it shows.
+          this.seen[m] = Object.fromEntries(Object.entries(owner).filter(([id]) => live.has(id)));
+          try { localStorage.setItem("owners", JSON.stringify(this.seen)); } catch { /* outside the app */ }
+        }
+      } finally {
+        this.pulling = false;
+      }
+      cx.notify();
+    });
+  }
+
+  // A Space on another computer moved environment here: tell that computer's app.
+  // If it is not listening, the next pull keeps this choice (adoptOwner).
+  tell(id, env) {
+    const m = machineOf(id);
+    if (!m) return;
+    exec("herdr-app", ["do", `${KEY}.assign:${id.slice(m.length + 1)}=${env}`], { on: m, timeout: 10000 }).catch(() => {});
   }
 
   // Spaces in the sidebar's order (the tree nests worktrees under their repo).
@@ -184,6 +318,9 @@ export default class SpacesEnv extends View {
     // join the environment you are in.
     ({ state } = reconcile(state, order, { gone, fresh: this.started ? state.active : DEFAULT_ENV }));
     if (order.length || ready.size) this.started = true;
+    // A computer that was removed: back to this one.
+    const known = new Set(machines().map((m) => m.name ?? null));
+    if (state.machine && known.size && !known.has(state.machine)) state = { ...state, machine: null };
     const current = spaces().find((s) => s.active)?.id ?? null;
     if (current && current !== this.focus) {
       state = planFocused(state, current);
@@ -202,18 +339,39 @@ export default class SpacesEnv extends View {
   }
 
   command(raw) {
-    const [command, value] = [raw.split(":")[0], raw.slice(raw.indexOf(":") + 1)];
+    const [command, value] = [raw.split(":")[0], raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : ""];
     const { state, order, current } = this.sync();
     const name = (id) => spaces().find((s) => s.id === id)?.name ?? id;
+    // The environment keys stay on the active computer.
+    const here = onMachine(order, state.machine);
     if (command === "toggle") {
-      const plan = planToggle(state, order, current);
+      const plan = planToggle(state, here, current, order);
       setShared(KEY, plan.state);
       if (!plan.target) return notify({ title: `${title(plan.dest)} has no Spaces`, body: "New Spaces will start there.", level: "info" });
       this.select(plan.target, plan.state, title(plan.dest));
+    } else if (command === "machine" || command === "machine-prev" || command === "machine-to") {
+      const remote = machines().filter((m) => m.name);
+      if (command === "machine-to" && value && !remote.some((m) => m.name === value)) {
+        return notify({ title: `No computer named ${value}`, level: "warning" });
+      }
+      const computers = [null, ...remote.filter((m) => m.layout === "ready").map((m) => m.name).sort()];
+      const plan = planMachine(state, order, computers, command === "machine-to" ? { to: value } : { step: command === "machine" ? 1 : -1 });
+      if (plan.stay) {
+        const away = remote.filter((m) => m.layout !== "ready").map((m) => m.name);
+        return notify({
+          title: "No other computer is connected",
+          body: away.length ? `${away.join(", ")} ${away.length === 1 ? "is" : "are"} not reachable right now.` : "Add one with Add machine in the sidebar.",
+          level: "info",
+        });
+      }
+      setShared(KEY, plan.state);
+      if (!plan.target) return notify({ title: `${machineTitle(plan.dest)} has no Spaces`, body: "Click New space there in the sidebar.", level: "info" });
+      this.select(plan.target, plan.state, machineTitle(plan.dest));
     } else if (command === "send") {
       if (!current) return notify({ title: "No current Space to send", level: "warning" });
-      const plan = planSend(state, order, current);
+      const plan = planSend(state, here, current);
       setShared(KEY, plan.state);
+      this.tell(current, plan.dest);
       if (!plan.remaining) {
         return notify({ title: `Sent ${name(current)} to ${title(plan.dest)}`, body: `${title(plan.src)} is empty.`, level: "info" });
       }
@@ -231,8 +389,8 @@ export default class SpacesEnv extends View {
       if (!id || !ENVS.includes(env)) throw new Error(`assign needs <space id>=personal|work, got ${value}`);
       setShared(KEY, { ...assign(state, id, env), active: state.active });
     } else if (command === "status") {
-      const count = (env) => order.filter((id) => (state.assign[id] ?? DEFAULT_ENV) === env).length;
-      notify({ title: `Active: ${title(state.active)}`, body: `Personal ${count("personal")} · Work ${count("work")}`, level: "info" });
+      const count = (env) => here.filter((id) => (state.assign[id] ?? DEFAULT_ENV) === env).length;
+      notify({ title: `Active: ${title(state.active)} · ${machineTitle(state.machine)}`, body: `Personal ${count("personal")} · Work ${count("work")}`, level: "info" });
     } else {
       notify({ title: `spaces-env: unknown command ${raw}`, level: "warning" });
     }

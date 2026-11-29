@@ -1,4 +1,5 @@
-// Mission control: every agent of the shown Personal/Work environment at once,
+// Mission control: every agent of the shown Personal/Work environment, on the
+// shown computer (spaces-env's C-a '), at once,
 // as Tern's Mission Control shows every tab of every session. `C-a C-w` runs
 // mod.open:mission-control, which opens this as a dialog (again: closes it).
 //
@@ -40,13 +41,17 @@ const TINT = 160; // ms a title's selection tint fades
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 
-// The Spaces to show, in the sidebar's order: the active environment's and the
-// focused one, as spaces-tree shows them. No environment state: every Space.
+// The Spaces to show, in the sidebar's order: the active environment's on the
+// active computer and the focused one, as spaces-tree shows them. No
+// environment state: every Space.
 export function shownSpaces(list, order, env) {
   const rank = new Map((Array.isArray(order) ? order : []).map((id, i) => [id, i]));
   const at = (w) => rank.get(w.id) ?? Infinity;
   const sorted = list.map((w, i) => ({ w, i })).sort((a, b) => at(a.w) - at(b.w) || a.i - b.i).map((r) => r.w);
-  const inEnv = (w) => !env?.assign || (env.assign[w.id] ?? "personal") === (env.active ?? "personal") || w.active;
+  // The sidebar's Spaces: the active environment's on the active computer
+  // (spaces-env's C-a '), and the focused one.
+  const here = (w) => !(env && "machine" in env) || (w.machine ?? null) === (env.machine ?? null);
+  const inEnv = (w) => !env?.assign || ((env.assign[w.id] ?? "personal") === (env.active ?? "personal") && here(w)) || w.active;
   return sorted.filter(inEnv);
 }
 
@@ -339,8 +344,9 @@ export default class MissionControl extends View {
     const blocked = dots.filter((d) => d === "blocked").length;
     const review = dots.filter((d) => d === "review").length;
     const saved = dots.filter((d) => d === "saved").length;
-    const env = shared("spaces-env")?.active;
-    const where = env ? env[0].toUpperCase() + env.slice(1) : "All Spaces";
+    const state = shared("spaces-env");
+    const env = state?.active;
+    const where = env ? [env[0].toUpperCase() + env.slice(1), state.machine].filter(Boolean).join(" \u00b7 ") : "All Spaces";
     // Nothing is drawn until the grid's size is known, so no row slides from a
     // guessed place to its real one.
     const rows = this.size ? drawn(g.rows, this.scroll, height) : [];

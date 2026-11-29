@@ -4,8 +4,12 @@
 //
 // - Only the active Personal/Work environment's Spaces show, plus the focused
 //   one (shared "spaces-env", kept by the spaces-env mod in the status bar).
+// - Only the active computer's Spaces show too (spaces-env's C-a '), with no
+//   computer headers: a label at the bottom right names the computer shown
+//   (click: the next one). A header comes back only for a shown computer that
+//   is not connected, with its state or its Connect button.
 // - Above the Spaces list, a pinned activity band surfaces the shown
-//   environment's conversations in foldable sections: Needs you (◆),
+//   environment's conversations on every computer in foldable sections: Needs you (◆),
 //   To review (● finished unread), Saved (■ saved for later with C-a m) and
 //   Running (◐), each row with where it lives and how long; idle
 //   conversations stay out, and the band disappears when nothing is active.
@@ -275,6 +279,16 @@ export function reviewRef(link) {
   return m ? { owner: m[1], repo: m[2], number: Number(m[3]) } : null;
 }
 
+// Whether the sidebar shows Space `w` under spaces-env's shared state `env`: the
+// active environment's (Personal when unassigned) on the active computer, and
+// the focused Space wherever it is. `anyComputer`: on every computer (the
+// activity band). No state, or one from before computers, shows everything.
+export function inView(env, w, { anyComputer = false } = {}) {
+  if (w.active || !env?.assign) return true;
+  if ((env.assign[w.id] ?? "personal") !== (env.active ?? "personal")) return false;
+  return anyComputer || !("machine" in env) || (w.machine ?? null) === (env.machine ?? null);
+}
+
 // Review Spaces leave the tree for the Reviews section, so a review in a
 // repository's main checkout never becomes the parent of its worktrees.
 export function splitReviews(list, reviews) {
@@ -535,7 +549,7 @@ export default class SpacesTree extends View {
     if (window().active) {
       for (const k of keys) {
         const asks = this.git[k] || this.unsure.has(k);
-        if (asks && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
+        if (asks && !this.folded.has(JSON.parse(k)[0]) && !this.away(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
       }
     }
     return due;
@@ -733,18 +747,31 @@ export default class SpacesTree extends View {
     openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
   }
 
+  // Another computer than the one spaces-env shows (C-a '); none before it keeps one.
+  away(machine) {
+    const env = shared("spaces-env");
+    return Boolean(env && "machine" in env) && (env.machine ?? null) !== (machine ?? null);
+  }
+
   // Spaces in order, each worktree space moved under its main checkout's.
-  // `full`: every Space; `shown`: the active environment's and the focused one,
-  // without the worktrees of folded repositories.
+  // `full`: every Space; `shown`: the active environment's on the active
+  // computer and the focused one, without the worktrees of folded repositories;
+  // `band`: the active environment's on every computer, for the activity band.
   ordered() {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
     const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null })).filter((r) => this.shown.has(r.w.id));
     const env = shared("spaces-env");
-    const inEnv = (r) => !env?.assign || (env.assign[r.w.id] ?? "personal") === (env.active ?? "personal") || r.w.active;
+    const inEnv = (r) => inView(env, r.w, { anyComputer: true });
+    const here = (r) => inView(env, r.w);
     const { tree, review } = splitReviews(list, reviewsOf(sp, ps, this.terminalList ?? terminals()));
-    return { full: [...this.nest(tree, false), ...review], shown: this.nest(tree.filter(inEnv), true), reviews: review.filter(inEnv) };
+    return {
+      full: [...this.nest(tree, false), ...review],
+      shown: this.nest(tree.filter(here), true),
+      reviews: review.filter(here),
+      band: [...tree.filter(inEnv), ...review.filter(inEnv)],
+    };
   }
 
   nest(list, folding) {
@@ -797,16 +824,23 @@ export default class SpacesTree extends View {
     const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "\u2026" : "Loading\u2026");
     if (!remote.length) return loading(null) && !rows.length ? [loadingRow(null)] : rows.flatMap(draw);
     const machineNames = [null, ...remote];
+    // One computer at a time (spaces-env's C-a '): no headers, the label at the
+    // bottom names it. Without that state, a header per computer as before.
+    const single = this.viewing() !== undefined;
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
       const rebuilt = this.rebuilt(machine) || !!repair;
-      const folded = this.folded.has(m);
+      // Another computer than the shown one: only the focused Space, if it is there.
+      const away = this.away(m);
+      if (away) return mine.flatMap(draw);
+      const folded = !single && this.folded.has(m);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
+          if (single) return;
           folded ? this.folded.delete(m) : this.folded.add(m);
           localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
           cx.notify();
@@ -824,14 +858,39 @@ export default class SpacesTree extends View {
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
-          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+          .when(!single, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
-        .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
+        .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child(single ? "New space" : "New space there"));
       if (!collapsed && rebuilt) return [head];
-      return [head, ...(folded ? [] : mine.length ? mine.flatMap(draw) : [loading(m) ? loadingRow(m) : empty])];
+      const body = folded ? [] : mine.length ? mine.flatMap(draw) : [loading(m) ? loadingRow(m) : empty];
+      // The shown computer needs no header unless it is away (asleep, needs a login).
+      return single && connected ? body : [head, ...body];
     });
+  }
+
+  // The computer spaces-env shows: a name, null for this one; undefined before
+  // spaces-env keeps one.
+  viewing() {
+    const env = shared("spaces-env");
+    return env && "machine" in env ? env.machine ?? null : undefined;
+  }
+
+  // Bottom right: which computer the sidebar shows, once there is another one.
+  // Click: the next connected one (C-a ').
+  computerLabel(t, collapsed) {
+    const m = this.viewing();
+    if (m === undefined || (!this.machines.length && !spaces().some((s) => s.machine))) return null;
+    const connected = !m || this.machines.find((k) => k.name === m)?.state === "connected";
+    return h_flex().id("computer").h(20).flex_none().px(10).mb(4).gap(4).items_center()
+      .when(!collapsed, (el) => el.justify_end()).when(collapsed, (el) => el.justify_center())
+      .text_size(9.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .tooltip(`Showing ${m ?? "this computer"}. Switch computer (C-a ')`)
+      .on_click(() => run("spaces-env.machine"))
+      .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(10).flex_none())
+      .when(!collapsed, (el) => el.child(div().truncate().child(m ?? "This computer")))
+      .when(!connected, (el) => el.child(div().size(6).rounded(3).flex_none().bg(t.dim)));
   }
 
   // The row's right end: "\u21912 \u21931 dotfiles \u00b7 main" (gitWhere), so every branch
@@ -1379,7 +1438,7 @@ export default class SpacesTree extends View {
     this.terminalList = terminals();
     this.agentList = this.listed();
     this.paneList = panes();
-    const { full, shown, reviews } = this.ordered();
+    const { full, shown, reviews, band: everywhere } = this.ordered();
     const order = full.map((r) => r.w.id);
     if (!same(order, shared("spaces-tree.order"))) setShared("spaces-tree.order", order);
     // Every conversation of the shown Spaces, folded or not, in tree order
@@ -1390,11 +1449,13 @@ export default class SpacesTree extends View {
 
     const env = shared("spaces-env")?.active;
     const heading = env ? env[0].toUpperCase() + env.slice(1) : "Spaces";
-    const act = this.activity([...shown, ...reviews]);
+    // The band covers every computer, so the hidden one's alerts still show.
+    const act = this.activity(everywhere);
     this.hasActivity = act.blocked.length > 0 || act.review.length > 0 || act.saved.length > 0 || act.running.length > 0;
     const band = collapsed ? null : this.activityBand(act, t);
     const rows = this.grouped(t, collapsed, shown);
     const reviewSection = this.reviewsSection(reviews, t, collapsed);
+    const computer = this.computerLabel(t, collapsed);
     // Rows drawn shut this time open on the next render.
     if (this.fresh && !this.opening) {
       this.opening = true;
@@ -1413,6 +1474,7 @@ export default class SpacesTree extends View {
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
         .children(rows))
       .when(Boolean(reviewSection), (el) => el.child(reviewSection))
+      .when(Boolean(computer), (el) => el.child(computer))
       .when(collapsed, (el) => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("unfold").text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click(toggleSidebar).child("\u00bb"))));
   }

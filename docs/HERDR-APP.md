@@ -82,7 +82,7 @@ layout if a file breaks the window.
   panel. The view stays as you left it when you change Space. The app's Changes
   view is left out.
 - **Sidebar:** at the top, a pinned band lists the active environment's
-  conversations in four sections: the ones that need you (`◆ Needs you`),
+  conversations on every computer in four sections: the ones that need you (`◆ Needs you`),
   then the ones finished unread (`● To review`), then the ones you saved for
   later with `C-a m` (`■ Saved`), then the ones running (`◐ Running`). Each
   row shows its Space or repository/PR and how long it has been in that
@@ -102,17 +102,22 @@ layout if a file breaks the window.
   of them, and the fold chevron and counts follow the name
   (`code-slop ●1      ↑2 main`). A worktree named after its branch, or showing
   its pull request, leaves them out. Only the active environment's Spaces
-  show, plus the one you are in. Click a Space's counts (`◆1 ●2`) to fold its
-  conversations, a repository's chevron to fold its worktrees. A Pi
+  on the computer you are on show, plus the one you are in
+  ([Switching computers](#switching-computers)). Click a Space's counts (`◆1 ●2`) to fold its
+  conversations, a repository's chevron to fold its worktrees. No Settings or
+  Add machine buttons at the bottom: `Cmd+,` or `C-a S` opens Settings, where
+  Machines adds one. A Pi
   conversation you have not written in yet (`New conversation`) is left out
   until you send it something, and gets no `C-a M-1..9` number. It has no
   buttons: `C-a s` or `Cmd+N` makes a Space. At the bottom, **Reviews** lists
   [pull request reviews](#pull-request-reviews) instead of the tree.
-- **Tab bar:** only the tabs, with room on the left for the window buttons. New
-  tab: `Cmd+T` or `C-a C-c`. The window buttons ignore zoom, so the layout's
-  `traffic_lights` height is set for `zoom` 0.7 in `settings.json`. At another
-  zoom they sit above or below the tabs; set its second number to
-  21 × zoom − 7.5 (6 at 0.7, 13.5 at 1).
+- **Tab bar:** only the tabs, from the left edge. New tab: `Cmd+T` or
+  `C-a C-c`. No window buttons (close, minimise, full screen): macOS always
+  keeps them, so the layout's `traffic_lights` puts them outside the window at
+  `[-200, -200]`. Quit with `Cmd+Q`; AeroSpace places the window. To bring
+  them back, set it to `[12, 6]` (for `zoom` 0.7; the buttons ignore zoom, so
+  at another zoom set the second number to 21 × zoom − 7.5); the tabs then
+  leave them room.
 - **Status bar, right:** `Personal | Work` (click: toggle) and the attention
   counts, which leave Saved conversations out (click: next agent).
 - **Split panes:** the selected pane stays bright. The other panes fade toward
@@ -199,7 +204,8 @@ change tabs or move worktrees.
 | `C-a m` | Save this conversation for later (sidebar's Saved) until you reply; again: unsave it, marked read |
 | `C-a o` | The conversation that most recently came to need you (terminal Herdr: the latest notification's pane) |
 | `C-a ;` / `C-a :` | Toggle Personal/Work / send this Space to the other one |
-| `C-a S-1..9`, `Ctrl+1..9`, `C-a S-←/→` | Spaces of the active environment, in sidebar order |
+| `C-a '` / `C-a "` | [Next / previous computer](#switching-computers), at the Space you last used there |
+| `C-a S-1..9`, `Ctrl+1..9`, `C-a S-←/→` | Spaces of the active environment on this computer, in sidebar order |
 | `C-a t` | Pi Tasks: a new worktree Space running Pi |
 | `C-a R` | [Review a pull request](#pull-request-reviews): a popup asks for its link, then its `/rho audit` starts in a Space of its own |
 | `C-a v` / `C-a V` | Review the agent's changes / whole branch in tuicr |
@@ -217,6 +223,38 @@ change tabs or move worktrees.
 
 `C-a w`, `Cmd+P` and `C-a C-w` work in every layout. `C-a C-a` sends a literal `C-a`. Keys a mod handles reach it only while its block
 is on screen, which is why those mods sit in the status bar: no key hides it.
+
+### Switching computers
+
+With another Mac added (Settings → Machines), the sidebar shows one
+computer's Spaces at a time, as terminal Herdr's `C-a '` did. It has no
+computer headers; the computer's name sits small at the bottom right of the
+sidebar. Example, this Mac and `erics-macbook-pro-2`:
+
+1. 10:00: you are in `dotfiles` on this Mac. The sidebar lists this Mac's
+   Spaces, and the bottom right says `This computer`.
+2. 10:01: `C-a '` goes to `beacon`, the Space you last used on
+   `erics-macbook-pro-2`. Now only its Spaces show, and the bottom right says
+   `erics-macbook-pro-2`.
+3. 10:05: `C-a '` again: back to `dotfiles`. Clicking the name at the bottom
+   right does the same.
+4. 10:10: a conversation on the other Mac asks a question. It still shows in
+   the top band, and `C-a u` still goes there; the view switches with it.
+
+Personal/Work applies within the computer you are on: `C-a ;` goes to the
+other environment's latest Space there, or, if that computer has none, to its
+latest Space on another computer (Work on a laptop with only Personal Spaces
+goes to the other Mac). Each computer's own Herdr app decides
+whether its Spaces are Personal or Work. This app reads that every 15 seconds
+(its `~/.config/herdr-app/shared.json`), and `C-a :` on another computer's
+Space tells that computer's app too. A move made here while that app is closed
+stays until the Space is moved there. `C-a '` skips a computer that is not
+connected; a header with its state (or **Connect**) shows only when the
+computer you are on is asleep or needs a login. A computer with no Spaces gets a
+**New space** row; `C-a s`
+makes a Space on the computer of the one you are in. `C-a t` always starts on
+this Mac. [Mission control](#mission-control) follows the computer too. The
+[`spaces-env`](../herdr-app/mods/spaces-env/main.js) mod keeps the choice.
 
 **Zoom (`C-a z`).** In the `eric` layout, `pane-keys` keeps the zoomed pane and
 the pane you type into the same, as tmux does. The app alone would move focus
@@ -309,8 +347,8 @@ types into or resizes a terminal.
 
 ## Mission control
 
-`C-a C-w` opens a dialog showing every agent of the active environment at
-once, like Tern's Mission Control. Plain shells are left out. `C-a C-w` again
+`C-a C-w` opens a dialog showing every agent of the active environment on
+the computer you are on at once, like Tern's Mission Control. Plain shells are left out. `C-a C-w` again
 or `Esc` closes it.
 
 - Each Space with an agent is a heading, in sidebar order. Under it, each agent
@@ -641,8 +679,6 @@ Terminal Herdr settings with no app equivalent:
   herdr-core keep every terminal's output; a reboot or logout loses it
   (`experimental.pane_history` kept it). Pi conversations still reopen with their
   history ([above](#after-a-reboot)).
-- **`C-a '` (next machine):** not needed; every machine's Spaces are in the one
-  sidebar.
 - **Detach and config reload:** not needed; the window can close at any time and
   reloads files itself.
 
@@ -655,6 +691,7 @@ Terminal Herdr settings with no app equivalent:
 | `C-a u`, `C-a ;` or `C-a t` does nothing | Another layout is showing (`herdr-app status` → `layout`): `herdr-app do layout.switch --name eric` |
 | `herdr-app status` lists `resolves outside the application directory` | A mod imports another file; mods must be one `main.js` (see above) |
 | The sidebar shows every Space | spaces-env is not loaded: the status bar has no `Personal | Work` pill. Switch to `eric` |
+| Another computer's Spaces are all Personal, or differ from its own app | That computer's Herdr app keeps the real list. Check `hc exec --on <machine> cat .config/herdr-app/shared.json \| jq '."spaces-env".assign'`; this app takes it within 15 s while the window is in front |
 | A worktree shows its branch, not its pull request | Lookups run every 30 s for the shown Space, 5 min for others, and need `gh auth status` to pass. The cache is the `spaces-tree` mod's localStorage in `~/.config/herdr-app/data/` |
 | A Pi conversation did not reopen after a reboot | It started before the `herdr-app-resume` extension existed (no `pi.session` label): reopen it by hand with `pi --session <file>`; `/reload` running ones once idle |
 | A review Space shows in the tree, not under Reviews | Its terminal lost the `review.pr` label (`hc get <t> \| jq .labels`). `hc label <t> review.pr=<link>` puts it back |
