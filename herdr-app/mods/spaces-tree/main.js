@@ -8,10 +8,11 @@
 //   computer headers: a label at the bottom right names the computer shown
 //   (click: the next one). A header comes back only for a shown computer that
 //   is not connected, with its state or its Connect button.
-// - Above the Spaces list, a pinned activity band surfaces the shown
-//   environment's conversations on every computer in foldable sections: Needs you (◆),
+// - Above the Spaces list, a pinned activity band surfaces every
+//   conversation, Personal and Work, on every computer in foldable sections: Needs you (◆),
 //   To review (● finished unread), Saved (■ saved for later with C-a m) and
-//   Running (◐), each row with where it lives and how long; idle
+//   Running (◐), each row with where it lives and how long; the active
+//   environment's rows come first, the other's carry its name. Idle
 //   conversations stay out, and the band disappears when nothing is active.
 // - Each Space lists its conversations with the next-agent dot: ◆ blocked,
 //   ● finished and not reviewed, ■ saved, ◐ working, ○ idle (shared
@@ -281,12 +282,24 @@ export function reviewRef(link) {
 
 // Whether the sidebar shows Space `w` under spaces-env's shared state `env`: the
 // active environment's (Personal when unassigned) on the active computer, and
-// the focused Space wherever it is. `anyComputer`: on every computer (the
-// activity band). No state, or one from before computers, shows everything.
-export function inView(env, w, { anyComputer = false } = {}) {
+// the focused Space wherever it is. No state, or one from before computers,
+// shows everything.
+export function inView(env, w) {
   if (w.active || !env?.assign) return true;
   if ((env.assign[w.id] ?? "personal") !== (env.active ?? "personal")) return false;
-  return anyComputer || !("machine" in env) || (w.machine ?? null) === (env.machine ?? null);
+  return !("machine" in env) || (w.machine ?? null) === (env.machine ?? null);
+}
+
+// The activity band's Spaces: every one, on every computer and in both
+// environments. The active environment's (and the focused Space) keep their
+// order and come first; the other environment's follow, each with `env`, its
+// name ("Personal"), for its rows' tag. No state: every Space, untagged.
+export function bandRows(env, rows) {
+  if (!env?.assign) return rows;
+  const envOf = (r) => env.assign[r.w.id] ?? "personal";
+  const mine = (r) => r.w.active || envOf(r) === (env.active ?? "personal");
+  const name = (e) => e[0].toUpperCase() + e.slice(1);
+  return [...rows.filter(mine), ...rows.filter((r) => !mine(r)).map((r) => ({ ...r, env: name(envOf(r)) }))];
 }
 
 // Review Spaces leave the tree for the Reviews section, so a review in a
@@ -756,21 +769,20 @@ export default class SpacesTree extends View {
   // Spaces in order, each worktree space moved under its main checkout's.
   // `full`: every Space; `shown`: the active environment's on the active
   // computer and the focused one, without the worktrees of folded repositories;
-  // `band`: the active environment's on every computer, for the activity band.
+  // `band`: every Space, for the activity band (bandRows).
   ordered() {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
     const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null })).filter((r) => this.shown.has(r.w.id));
     const env = shared("spaces-env");
-    const inEnv = (r) => inView(env, r.w, { anyComputer: true });
     const here = (r) => inView(env, r.w);
     const { tree, review } = splitReviews(list, reviewsOf(sp, ps, this.terminalList ?? terminals()));
     return {
       full: [...this.nest(tree, false), ...review],
       shown: this.nest(tree.filter(here), true),
       reviews: review.filter(here),
-      band: [...tree.filter(inEnv), ...review.filter(inEnv)],
+      band: bandRows(env, [...tree, ...review]),
     };
   }
 
@@ -1003,7 +1015,7 @@ export default class SpacesTree extends View {
       this.since = nextSince;
       try { localStorage.setItem("activity.since", JSON.stringify(nextSince)); } catch { /* outside the app */ }
     }
-    const items = shown.flatMap(({ w, g, review }) => {
+    const items = shown.flatMap(({ w, g, review, env }) => {
       const pr = g?.linked || review ? this.prs[w.id]?.pr ?? null : null;
       // A review reads as its repository and pull request, like a worktree's.
       if (review) g = { linked: true, name: g?.name ?? reviewRef(review)?.repo ?? "", branch: null };
@@ -1027,6 +1039,7 @@ export default class SpacesTree extends View {
             title: text,
             strong,
             where: activityWhere({ spaceName: w.name, git: g, pr, tabName: tab?.name ?? "", tabNamed: Boolean(tab?.named), tabCount, machine: w.machine ?? null }),
+            env: env ?? null,
             since,
             age: formatAge(now - since),
             focused: Boolean(a.focused),
@@ -1070,6 +1083,9 @@ export default class SpacesTree extends View {
           .child(dot)
           .child(div().flex_1().min_w(0).truncate().text_size(12.2).font_medium()
             .text_color(item.strong || blocked || item.dot === "review" || item.dot === "saved" ? t.foreground : t.muted).child(item.title))
+          // The other environment's, tagged as in the conversation picker.
+          .when(Boolean(item.env), (el) => el.child(div().flex_none().px(5).rounded(5).border(1).border_color(t.border)
+            .text_size(9.5).text_color(t.dim).child(item.env)))
           .child(div().flex_none().text_size(10.5).text_color(blocked ? t.blocked : t.dim)
             .when(blocked, (el) => el.font_semibold()).child(item.age)),
       )
@@ -1449,7 +1465,8 @@ export default class SpacesTree extends View {
 
     const env = shared("spaces-env")?.active;
     const heading = env ? env[0].toUpperCase() + env.slice(1) : "Spaces";
-    // The band covers every computer, so the hidden one's alerts still show.
+    // The band covers every computer and both environments, so the hidden
+    // ones' alerts still show.
     const act = this.activity(everywhere);
     this.hasActivity = act.blocked.length > 0 || act.review.length > 0 || act.saved.length > 0 || act.running.length > 0;
     const band = collapsed ? null : this.activityBand(act, t);

@@ -81,12 +81,15 @@ layout if a file breaks the window.
   swaps it for Files; `C-a b` brings the sidebar back; `C-a b` again closes the
   panel. The view stays as you left it when you change Space. The app's Changes
   view is left out.
-- **Sidebar:** at the top, a pinned band lists the active environment's
-  conversations on every computer in four sections: the ones that need you (`◆ Needs you`),
+- **Sidebar:** at the top, a pinned band lists every conversation on every
+  computer, Personal and Work alike, in four sections: the ones that need you (`◆ Needs you`),
   then the ones finished unread (`● To review`), then the ones you saved for
   later with `C-a m` (`■ Saved`), then the ones running (`◐ Running`). Each
   row shows its Space or repository/PR and how long it has been in that
-  state. Click a row to jump there, or a heading to fold that section. A
+  state. Within a section the active environment's rows come first; the other
+  environment's follow, tagged with its name (`Personal`), as in the
+  [conversation picker](#conversation-picker). Click a row to jump there (into
+  the other environment too), or a heading to fold that section. A
   section with no rows is left out; the band hides when all are idle. Below
   it is one tree: repository, then its worktree Spaces (branch icon), then the conversations in each Space.
   Each pane running Neovim has a row too, drawn differently: the green Neovim
