@@ -17,9 +17,14 @@ const stateDir = () => process.env.HERDR_PLUGIN_STATE_DIR
 const configDir = () => process.env.HERDR_PLUGIN_CONFIG_DIR
   || join(homedir(), ".config", "herdr", "plugins", "config", PLUGIN_ID);
 const herdrConfig = () => process.env.HERDR_CONFIG_PATH || join(homedir(), ".config", "herdr", "config.toml");
-// The Herdr desktop app (its popups mod sets this) or terminal Herdr's socket.
-const inApp = () => process.env.HERDR_TASK_BACKEND === "app";
-const rpc = (method, params, options) => (inApp() ? createAppRpc()(method, params) : herdrRpc(method, params, options));
+// The Herdr desktop app (its popups mod sets this; "handoff" when the form runs on
+// another computer than the app window) or terminal Herdr's socket.
+const backend = () => process.env.HERDR_TASK_BACKEND;
+const inApp = () => backend() === "app" || backend() === "handoff";
+// One per process: a handoff remembers the Space name between calls.
+let appRpc;
+const connectApp = () => (appRpc ??= createAppRpc(backend() === "handoff" ? { handoff: process.env.HERDR_TASK_HANDOFF ?? "" } : {}));
+const rpc = (method, params, options) => (inApp() ? connectApp()(method, params) : herdrRpc(method, params, options));
 
 // The retry prompt in a Pi tab whose Pi exited with an error. A Herdr hangup
 // aborts it; the runner then cleans up without writing to the closed terminal.
@@ -87,6 +92,7 @@ export async function main(args) {
     return;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Pi Tasks needs an interactive Herdr popup.");
+  if (inApp()) connectApp(); // A bad handoff path fails here, before you write the task.
   const context = process.env.HERDR_TASK_SOURCE ? JSON.parse(process.env.HERDR_TASK_SOURCE)
     : sourceContext(process.env.HERDR_PLUGIN_CONTEXT_JSON);
   // Best effort: clear out requests no runner can use any more.

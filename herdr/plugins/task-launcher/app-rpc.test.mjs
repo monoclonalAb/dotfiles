@@ -2,7 +2,7 @@
 // Pi Tasks in the Herdr desktop app: TaskLaunch against a fake `herdr-app`.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -82,6 +82,24 @@ test("a task gets a worktree where the app's dialog puts them, a named Space, an
   assert.deepEqual(space.tabs[0].argv, ["/usr/bin/env", `HERDR_TASK_ID=${id}`, "HERDR_TASK_BACKEND=app", "/bin/sh", LAUNCHER, "run"]);
   assert.equal(space.tabs[0].folder, checkout);
   assert.equal((await readRequest(f.stateDir, id)).cwd, checkout);
+});
+
+test("on another computer the task's Space is handed to the app window instead of made here", async (t) => {
+  const f = await fixture(t);
+  const handoff = join(f.dir, "state/handoffs/popup-1.json");
+  const rpc = createAppRpc({ app: f.app, home: f.home, handoff });
+  const result = await new TaskLaunch({ ...f, rpc, id }).start(form);
+  const checkout = join(f.home, ".herdr/worktrees/website/task-implement-keyboard-controls");
+  assert.deepEqual(result, { cwd: checkout, warning: "" }, "no shell tab to close, so nothing to warn about");
+  assert.equal((await git(checkout, "branch", "--show-current")).trim(), "task/implement-keyboard-controls");
+  assert.deepEqual(f.calls, [], "this computer's herdr-app is never called");
+  assert.deepEqual(JSON.parse(await readFile(handoff, "utf8")), {
+    name: "implement keyboard controls", folder: checkout,
+    argv: ["/usr/bin/env", `HERDR_TASK_ID=${id}`, "HERDR_TASK_BACKEND=app", "/bin/sh", LAUNCHER, "run"],
+  });
+  assert.equal((await stat(handoff)).mode & 0o777, 0o600);
+  assert.equal((await readRequest(f.stateDir, id)).cwd, checkout);
+  assert.throws(() => createAppRpc({ handoff: "handoffs/popup-1.json" }), /absolute/);
 });
 
 test("an app error stops the launch with the app's message", async (t) => {

@@ -576,7 +576,10 @@ export class TaskLaunch {
       }
       const cwd = this.created.worktree?.path;
       const workspaceId = this.created.workspace?.workspace_id;
-      if (typeof cwd !== "string" || !isAbsolute(cwd) || !workspaceId) {
+      // A handed-off Space (the app window is on another computer) has no ID until
+      // that window opens it, with Pi as its only tab: nothing to close below.
+      const handoff = this.created.handoff === true;
+      if (typeof cwd !== "string" || !isAbsolute(cwd) || !(workspaceId || handoff)) {
         this.uncertain = true;
         throw new Error("Herdr created a checkout but returned no task Space identity. Inspect it before retrying.");
       }
@@ -597,13 +600,13 @@ export class TaskLaunch {
         workspace_id: workspaceId, cwd, focus: true,
         env: { HERDR_TASK_ID: this.id },
       });
-      if (!opened.plugin_pane?.pane?.pane_id) {
+      if (!(handoff ? opened.handoff === true : opened.plugin_pane?.pane?.pane_id)) {
         this.uncertain = true;
         throw new Error("Herdr returned no Pi pane identity. Inspect the task Space before retrying.");
       }
       this.launched = true; // No later failure may resend a task already running.
       const warnings = this.namingWarning ? [this.namingWarning] : [];
-      try {
+      if (!handoff) try {
         const tabId = opened.plugin_pane.pane.tab_id;
         // Only the bootstrap tab from this allocation is ours to remove. Never
         // infer ownership from position, or close arbitrary extra/user tabs.

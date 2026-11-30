@@ -160,6 +160,32 @@ The form's colours come from the app's Catppuccin theme file for the current
 flavour instead of Herdr's generated config. State is shared with terminal Herdr
 (the directory below), so a draft started in one shows up in the other.
 
+### On another computer
+
+In a Space that lives on another computer (Settings → Machines), `C-a t` starts
+the task on that computer. A program there cannot reach the app window you are
+at, so the form hands the Space back through a file. Example, at this Mac in the
+`beacon` Space of `erics-macbook-pro-2`:
+
+1. You press `C-a t`. The popups mod reads that computer's home folder and its
+   launcher's `version` (0.3 or later is needed; older gets "too old to start a
+   task from here: pull dotfiles there").
+2. The form opens over `hc run --on erics-macbook-pro-2`, in the Space's folder,
+   with `HERDR_TASK_BACKEND=handoff` and `HERDR_TASK_HANDOFF` set to a file in
+   that computer's `handoffs/` folder (see below). It uses that computer's Pi,
+   models, logins, drafts and history.
+3. You press Enter. The form names the task and makes the worktree there, then
+   writes `{ name, folder, argv }` to the handoff file instead of calling
+   `herdr-app`.
+4. The popups mod, checking once a second, finds the file, deletes it, and runs
+   `space.new` on that computer with `argv` (`launch.sh run`): Pi is the Space's
+   only tab, and the Space takes focus here.
+
+If the Space cannot open, a notice gives the `launch.sh run <task-id>` command to
+run on that computer. Closing the form without starting a task opens nothing.
+The `handoff` backend value is new so an older launcher refuses it ("Open Pi
+Tasks from inside Herdr.") before any Git change.
+
 ## State and recovery
 
 State lives in `~/.local/state/herdr/plugins/martinro.task-launcher/`. Everything
@@ -171,6 +197,9 @@ is private (mode 600):
 - `requests/<task-id>.json`: the handoff from the popup to the Pi tab (task text,
   images, session ID, trust decision).
 - `requests/<task-id>.runner`: the Pi tab's process ID while it runs.
+- `handoffs/<id>.json`: a Space a form on this computer made for an app window
+  on another one, until that window opens it (seconds).
+  [On another computer](#on-another-computer) has the steps.
 
 A request is deleted when Pi exits normally or when you close its tab or Space.
 Each `C-a t` also sweeps requests no Pi tab can use any more: the checkout was

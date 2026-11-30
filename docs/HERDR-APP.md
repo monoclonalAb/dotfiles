@@ -252,8 +252,8 @@ stays until the Space is moved there. `C-a '` skips a computer that is not
 connected; a header with its state (or **Connect**) shows only when the
 computer you are on is asleep or needs a login. A computer with no Spaces gets a
 **New space** row; `C-a s`
-makes a Space on the computer of the one you are in. `C-a t` always starts on
-this Mac. [Mission control](#mission-control) follows the computer too. The
+makes a Space on the computer of the one you are in, and so does `C-a t`
+([Popups](#popups)). [Mission control](#mission-control) follows the computer too. The
 [`spaces-env`](../herdr-app/mods/spaces-env/main.js) mod keeps the choice.
 
 **Zoom (`C-a z`).** In the `eric` layout, `pane-keys` keeps the zoomed pane and
@@ -374,6 +374,10 @@ The dialog closes when its program exits; closing it first (click outside or
   history and preferences. In the app it makes the worktree in
   `~/.herdr/worktrees/<repo>/<branch>` (where the app's own worktree dialog puts
   them), a Space named after the task, and Pi as its only tab.
+  In another computer's Space the form runs on that computer (its repository,
+  Pi and logins) and the new Space opens there. That computer needs the same
+  dotfiles: an older launcher there gets "too old to start a task from here:
+  pull dotfiles there" ([details](../herdr/plugins/task-launcher/README.md#on-another-computer)).
 - **Review** runs `herdr-review` on the focused agent, or the only agent in the
   tab. `:wq` sends the comments with `hc send`, which refuses an agent waiting on
   a question; the comments then stay in tuicr and go to the clipboard.

@@ -8,13 +8,19 @@
 //   plugin.pane.open   a tab in that Space running `launch.sh run`
 //   tab.list/tab.close from `herdr-app ls`, so TaskLaunch closes the first shell tab
 //   notification.show  printed in the Pi tab (the app has no command for toasts)
+//
+// HERDR_TASK_BACKEND=handoff: C-a t in a Space on another computer. The popups mod
+// runs this form on that computer, which cannot reach the app window you are at.
+// So worktree.create only makes the worktree, and plugin.pane.open writes the
+// Space ({ name, folder, argv }, Pi as its only tab) to the HERDR_TASK_HANDOFF
+// file, which the popups mod reads and opens there. Nothing calls `herdr-app`.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RpcError } from "./rpc.mjs";
-import { git } from "./task.mjs";
+import { atomicJson, git } from "./task.mjs";
 
 export const LAUNCHER = fileURLToPath(new URL("./launch.sh", import.meta.url));
 
@@ -38,7 +44,10 @@ export function herdrApp(args, { timeoutMs = 30_000 } = {}) {
   });
 }
 
-export function createAppRpc({ app = herdrApp, gitRun = git, home = homedir(), log = (line) => console.error(line) } = {}) {
+export function createAppRpc({ app = herdrApp, gitRun = git, home = homedir(), log = (line) => console.error(line),
+  handoff } = {}) {
+  if (handoff !== undefined && !isAbsolute(handoff)) throw new Error("HERDR_TASK_HANDOFF must be an absolute file path.");
+  const names = new Map(); // A handed-off worktree's Space name, by its path.
   const call = async (args) => {
     const reply = await app(args);
     if (reply?.error) throw new RpcError(`herdr-app ${args[1] ?? args[0]}: ${reply.error}`);
@@ -51,6 +60,10 @@ export function createAppRpc({ app = herdrApp, gitRun = git, home = homedir(), l
     if (method === "worktree.create") {
       const path = params.path ?? join(home, ".herdr", "worktrees", basename(params.cwd), slug(params.branch));
       await gitRun(params.cwd, "worktree", "add", "-b", params.branch, path, params.base);
+      if (handoff) {
+        names.set(path, params.label);
+        return { handoff: true, worktree: { path } };
+      }
       const made = await run("space.new", { name: params.label, folder: path });
       if (!made.space || !made.tab) throw new RpcError("herdr-app space.new returned no Space", true);
       return { workspace: { workspace_id: made.space, active_tab_id: made.tab, tab_count: 1 }, worktree: { path } };
@@ -59,6 +72,10 @@ export function createAppRpc({ app = herdrApp, gitRun = git, home = homedir(), l
       if (params.entrypoint !== "pi" || params.placement !== "tab") throw new RpcError(`${params.entrypoint} ${params.placement} is not available in the Herdr app.`);
       const env = Object.entries(params.env ?? {}).map(([key, value]) => `${key}=${value}`);
       const argv = ["/usr/bin/env", ...env, "HERDR_TASK_BACKEND=app", "/bin/sh", LAUNCHER, "run"];
+      if (handoff) {
+        await atomicJson(handoff, { name: names.get(params.cwd) ?? "", folder: params.cwd, argv });
+        return { handoff: true };
+      }
       const made = await run("tab.new", { space: params.workspace_id, folder: params.cwd, argv });
       if (!made.tab) throw new RpcError("herdr-app tab.new returned no tab", true);
       if (params.focus) {
