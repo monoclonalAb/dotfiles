@@ -55,8 +55,10 @@ directory`.
 ## Progress
 
 - [x] Steps 1–3 in source; unit tests pass (see Verification).
-- [ ] Deploy to `erics-macbook-pro-2` (commit, push, `git pull` there) and run a
-  real task from one of its Spaces.
+- [x] Deployed: `203ba0d` pushed; `git pull --ff-only` on `erics-macbook-pro-2`
+  (launcher `0.3.0-local`; there `launch.sh --check` OK with npm Pi 1.7.0, and
+  `app-rpc`/`task` tests passed, 42).
+- [ ] Run a real task from one of its Spaces.
 
 ## Decisions
 
