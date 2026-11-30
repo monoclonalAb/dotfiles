@@ -257,7 +257,7 @@ Cargo. Fix or delete them on a new machine.
 | `zsh/zshrc`, conda block | `/opt/anaconda3` | install Anaconda there, or delete the block |
 | `.archive/fish/config.fish` | the same conda block | ditto |
 | `nvim/lua/plugins/obsidian.lua` | loads only when `~/Documents/obsidian` exists | create the vault there; plain Markdown works without it |
-| `pi/mcp.json`, `omp/{mcp,lsp,dap}.json` | absolute `/Users/eric/...` paths (JSON cannot expand `~`) | same username and clone path: nothing; otherwise `dotfiles-bootstrap` lists the files to edit |
+| `omp/{mcp,lsp,dap}.json` | absolute `/Users/eric/...` paths | same username and clone path: nothing; otherwise `dotfiles-bootstrap` lists the files to edit. `pi/mcp.json` and `.pi/mcp.json` use `~/` paths, which Pi expands, so only their `~/dotfiles` clone path matters |
 
 ## Optional extras
 
@@ -337,6 +337,7 @@ Herdr problems are in [`HERDR.md`](HERDR.md#troubleshooting); theme problems in
 
 | Symptom | Cause and fix |
 |---|---|
+| Shell opens with defaults, aliases are missing, or several tools lose their configuration after a pull | Links may still point into the old nested Stow layout. From `~/dotfiles`, run `./bin/dotfiles-link check` and follow [updating special cases](#updating-special-cases); preserve any real-file conflicts before applying repairs. |
 | `. "$HOME/.cargo/env": no such file or directory` on every prompt | rustup missing (step 3) |
 | `no such file or directory: /opt/homebrew/share/powerlevel10k/…` | `brew bundle` did not run; or an Intel Mac, where `.zshrc`'s Homebrew `source` paths need `/usr/local/share/...` |
 | `gls: command not found` from the `ls` alias | `brew install coreutils` |

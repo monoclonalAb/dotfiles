@@ -324,7 +324,8 @@ The global servers:
   `workspace-context-mcp doctor` inspects it without an agent. This repository's
   [`.pi/mcp.json`](../.pi/mcp.json) repeats the definition with the server
   enabled, so sessions started here connect it. OMP enables it too.
-- **linear** and **notion** are hosted OAuth servers; sign in once with
+- **linear** and **notion** are hosted OAuth servers, turned off
+  (`"enabled": false`). To use one, enable it in `/mcp` and sign in once with
   `pi mcp login linear` / `pi mcp login notion`.
 - **exa** is Exa's hosted web search, giving Pi `web_search_exa`,
   `web_fetch_exa` and the metered `agent_run`. It signs in through OAuth at
@@ -346,7 +347,9 @@ The global servers:
 - **gmail** (read-only) and **gmail-send** both start
   [`bin/gmail-mcp`](../bin/gmail-mcp), which runs
   `~/Desktop/projects/personal/gmail-mcp/server.mjs` (override with
-  `GMAIL_MCP_HOME`; setup in that project's README). Their tools do not
+  `GMAIL_MCP_HOME`). On a new Mac, clone the private
+  `monoclonalAb/gmail-mcp` repository there and run `npm ci`; setup is in
+  its README. Their tools do not
   overlap, so disabling `gmail-send` in `/mcp` leaves reading intact. Each has
   its own Google sign-in (`gmail-mcp login read`, `gmail-mcp login send`),
   stored under `~/.config/gmail-mcp/`, outside this repository. Every send

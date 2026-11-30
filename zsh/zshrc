@@ -235,4 +235,4 @@ if command -v direnv >/dev/null 2>&1; then
     eval "$REPLY"
 fi
 
-export PATH=$PATH:/Users/eric/.spicetify
+export PATH="$PATH:$HOME/.spicetify"

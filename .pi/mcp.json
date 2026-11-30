@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "workspace-context": {
-      "command": "/Users/eric/.local/bin/workspace-context-mcp",
+      "command": "~/.local/bin/workspace-context-mcp",
       "args": [
         "serve"
       ]
