@@ -87,6 +87,12 @@ references such as `(EAI-1234)`). If prefixes are used, pick the one that fits
 most of the diff, not the first commit. For a stacked PR, say which PR it
 builds on.
 
+Linear links a PR to any issue ID it finds in the title, branch or
+description, and can close that issue when the PR merges. So before creating
+or retitling a PR, check them for `[A-Z]+-[0-9]+`. Keep a match only if it is
+the issue this PR is for. Rename anything else, such as a plan step called
+`INT-1`, to a form without the hyphen.
+
 ## 4. Check the draft against the diff
 
 Before posting, go through the draft one sentence at a time:
