@@ -44,6 +44,13 @@ Read everything the PR will contain, against the base on the remote:
    and steps needed after merge (a migration, a scheduled job, a setting to turn
    on). Note anything an earlier commit added and a later one reverted, so it
    isn't described.
+5. Update the docs the change makes untrue or incomplete, in this PR: READMEs,
+   `AGENTS.md`, `docs/` and plans. Find them by searching for what the diff
+   changes (names, settings, routes, file paths) and for next steps it finishes.
+   Write them as they'll read once the PR merges, since that's when they reach
+   the default branch: "merged (#80)", never "in review" for this PR. If no doc
+   needs a change and the repository asks for a reason, give it in the
+   description (for example a `Docs: none, <why>` line).
 
 ## 3. Write the description
 
