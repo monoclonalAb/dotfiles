@@ -99,11 +99,22 @@
               },
               "min": 280,
               "max": 900,
-              "hidden": false
+              "hidden": true
             }
           ],
           "padding": 8,
-          "gap": 8
+          "gap": 8,
+          "floating": [
+            {
+              "id": "sidebar-drawer",
+              "content": {
+                "mod": "spaces-tree"
+              },
+              "edge": "right",
+              "align": "start",
+              "peek": 10
+            }
+          ]
         },
         {
           "id": "status",

@@ -16,10 +16,10 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | Path | What it does |
 | --- | --- |
 | [`herdr-app/keys.json`](../herdr-app/keys.json) | Every key. `global` keeps the app's `Cmd` keys and the `C-a` prefix keys that map to app commands; `layout:eric` adds the keys that need this repository's mods |
-| [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with one right-hand panel that shows the Spaces tree or Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
+| [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (`floating` with `peek`), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar and three columns, one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar view of the right-hand panel), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -75,12 +75,31 @@ Switch to it once with `herdr-app do layout.switch --name eric` (or `Ctrl+Shift+
 to cycle layouts). `Ctrl+Alt+Shift+Esc` always resets to the shipped `main`
 layout if a file breaks the window.
 
+- **Sidebar drawer:** the sidebar hides at the right edge. Only a thin strip
+  of it shows, just inside the window's right edge, over the panes. Example:
+  1. 10:00: you point at the strip. The sidebar slides out over the panes.
+     The panes keep their size, so nothing rewraps.
+  2. 10:01: you click a conversation and go there. The sidebar stays out
+     while the pointer is on it.
+  3. 10:01: you move the pointer back to the panes. A moment later the
+     sidebar slides back to the strip.
+
+  The strip is 10 px wide (7 points at zoom 0.7) and 12 px in from the edge,
+  so aim at it, not at the window's edge. It lies over the right-hand pane's
+  padding and part of that pane's scrollbar. The slide is the app's own
+  (`peek` on the `sidebar-drawer` float in `eric.json`).
 - **Right-hand panel:** one area beside the panes with two views. `C-a b`
-  (or `Cmd+B`) shows the sidebar; `C-a f` shows the app's Files. The key of the
-  view already showing closes the panel. Example: the sidebar shows; `C-a f`
-  swaps it for Files; `C-a b` brings the sidebar back; `C-a b` again closes the
-  panel. The view stays as you left it when you change Space. The app's Changes
-  view is left out.
+  (or `Cmd+B`) pins the sidebar there: it stays open, the panes make room,
+  and the drawer goes. `C-a f` shows the app's Files. The key of the view
+  already showing closes the panel. Example: `C-a b` pins the sidebar; `C-a f`
+  swaps it for Files, and the drawer is back; `C-a b` pins the sidebar again;
+  `C-a b` once more closes the panel, leaving the drawer. The view stays as you
+  left it when you change Space. The app's Changes view is left out.
+  The drawer and the pinned sidebar are two copies of `spaces-tree`. Only the
+  one in use asks git and GitHub and sets the agent order; the other draws
+  nothing. Each copy has its own storage (the app keys a float's apart), so
+  folds and conversation ages are shared state (`spaces-tree.folds`,
+  `spaces-tree.since`).
 - **Sidebar:** at the top, a pinned band lists every conversation on every
   computer, Personal and Work alike, in four sections: the ones that need you (`◆ Needs you`),
   then the ones finished unread (`● To review`), then the ones you saved for
@@ -113,7 +132,10 @@ layout if a file breaks the window.
   conversation you have not written in yet (`New conversation`) is left out
   until you send it something, and gets no `C-a M-1..9` number. It has no
   buttons: `C-a s` or `Cmd+N` makes a Space. At the bottom, **Reviews** lists
-  [pull request reviews](#pull-request-reviews) instead of the tree.
+  [pull request reviews](#pull-request-reviews) instead of the tree. The
+  tree's scrollbar is a faint 3 px line at its right edge, shown only while the
+  pointer is on the tree. It shows where you are; scroll with the trackpad or
+  wheel, as it cannot be dragged.
 - **Tab bar:** only the tabs, from the left edge. New tab: `Cmd+T` or
   `C-a C-c`. No window buttons (close, minimise, full screen): macOS always
   keeps them, so the layout's `traffic_lights` puts them outside the window at
@@ -196,7 +218,7 @@ itself, so they use no timers:
 - **Sidebar:** switching Space or conversation fades the highlight from the
   old row to the new one. Folding slides the rows shut or open. A new Space or
   conversation, or the other environment's Spaces after `C-a ;`, opens in. A
-  dot that changes fades in.
+  dot that changes fades in. The drawer's slide is the app's (`peek`).
 - **Pane headers:** the red and peach tints fade in and out, a changed dot
   fades in, and the hover buttons fade in.
 - **Status bar:** the `Personal | Work` highlight slides, and a changed count
@@ -240,7 +262,7 @@ change tabs or move worktrees.
 | `Cmd+[` / `Cmd+]`, `C-a S-↑` / `C-a S-↓` | Previous / next agent (the app's order) |
 | `C-a M-1..9` | The n-th conversation in the sidebar |
 | `C-a g` / `C-a G` / `C-a C-g` | Open / new / remove worktree (the app's dialog) |
-| `C-a b`, `Cmd+B` | The sidebar in the right-hand panel; again: close the panel |
+| `C-a b`, `Cmd+B` | Pin the sidebar in the right-hand panel; again: close the panel, back to the [drawer](#the-window) |
 | `C-a f` | Files in the right-hand panel; again: close the panel |
 | `C-a p` | [Review mode](#review-mode); there, `C-a p` again comes back here |
 
@@ -717,6 +739,7 @@ Terminal Herdr settings with no app equivalent:
 | `C-a H/J/K/L` or `Ctrl+Alt+arrows` move nothing | The tab is zoomed (`C-a z` unzooms), there is no split that way, or the pane is as small as dragging allows. On an app older than 0.1.17 (`herdr-app --version`) `pane.resize` does not exist |
 | `C-a u`, `C-a ;` or `C-a t` does nothing | Another layout is showing (`herdr-app status` → `layout`): `herdr-app do layout.switch --name eric` |
 | `herdr-app status` lists `resolves outside the application directory` | A mod imports another file; mods must be one `main.js` (see above) |
+| No sidebar strip at the right edge | The sidebar is pinned in the panel (`C-a b` unpins it), or the drawer was dragged to another edge: drag it back to the right edge, where it settles. `herdr-app status` shows where it is under `floats` |
 | The sidebar shows every Space | spaces-env is not loaded: the status bar has no `Personal | Work` pill. Switch to `eric` |
 | Another computer's Spaces are all Personal, or differ from its own app | That computer's Herdr app keeps the real list. Check `hc exec --on <machine> cat .config/herdr-app/shared.json \| jq '."spaces-env".assign'`; this app takes it within 15 s while the window is in front |
 | `●` To review or `■` Saved differs between two computers | The other computer's app has an older `next-agent`: pull dotfiles there, then `touch -h ~/.config/herdr-app/mods/next-agent/main.js` there. A conversation neither app has labelled yet (no `next-agent.read` in `hc get <t> \| jq .labels`) keeps each app's dot until you focus it once |

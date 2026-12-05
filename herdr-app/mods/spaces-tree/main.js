@@ -44,14 +44,17 @@
 // - Review Spaces (bin/review, C-a R: a terminal labelled review.pr) leave the
 //   tree for a Reviews section pinned at the bottom: one row per pull request
 //   with its state icon, repository and dot; merged and closed ones dim.
+// - A drawer: the eric layout also floats this mod over the right edge, where
+//   it slides out while the pointer is on it. C-a b pins it in the right-hand
+//   panel instead (see Drawer below).
 //
 // Publishes shared "spaces-tree.order" (every Space in tree order, reviews last) and
 // "spaces-tree.agents" (shown conversations in tree order), and sets the
 // agent.next / agent.prev order to the conversations it shows.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, nextCommand, notify, appHome, readTextFile, writeTextFile } from "herdr";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, placement, nextCommand, notify, appHome, readTextFile, writeTextFile } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Pure helpers for the tree below: pull-request lookups (the rules of
@@ -352,6 +355,69 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
+// --- Drawer -------------------------------------------------------------------
+// The eric layout runs two copies of this mod: one in the right-hand panel and
+// one floating over the work area's right edge as a drawer (`peek`). Only a
+// strip of the drawer shows until the pointer is on it; then the sidebar slides
+// out over the panes, and back a moment after the pointer leaves. C-a b pins
+// the sidebar in the panel (pane-keys' `panel`), and the drawer gives way.
+//
+// One copy at a time is live: it asks git and gh, publishes the order and draws.
+// The other draws nothing (which hides the float) and rests until the pin
+// changes. The app gives a float's copy its own storage, so what both copies
+// must agree on, folds and how long each conversation has been in its state,
+// is shared state ("spaces-tree.folds", "spaces-tree.since").
+
+// Whether the panel shows the sidebar: pinned.
+export function sidebarDocked(tree) {
+  const panel = find(tree, "panel");
+  return Boolean(panel && !panel.hidden && find(tree, "panel-body")?.active === "sidebar");
+}
+
+// Whether the layout floats a copy of this mod.
+export function hasDrawer(node) {
+  return Boolean((node?.floating ?? []).some((f) => f?.content?.mod === "spaces-tree") || (node?.children ?? []).some(hasDrawer));
+}
+
+// Whether this copy is the live one: the drawer unless the sidebar is pinned;
+// the panel's while it is pinned, or always without a drawer (another layout,
+// `herdr-app check`).
+export function liveCopy(tree, floating) {
+  return floating ? !sidebarDocked(tree) : sidebarDocked(tree) || !hasDrawer(tree);
+}
+
+// Herdr sets a float 12 px in from its node's edges and frames it with 13 px
+// more height (5 above and below, and its border), measured on 0.1.18.
+const FLOAT_INSET = 12;
+const FLOAT_FRAME = 13;
+
+// The drawer's size in layout px: the panel's width, and the height of the
+// work area it floats over (the window's, less the tab and status bars) less
+// the float's insets and frame. `viewport`: the window's size in window px.
+export function drawerSize(tree, viewport, zoom) {
+  const panel = find(tree, "panel");
+  const px = panel?.size?.px;
+  const width = Math.min(panel?.max ?? 900, Math.max(panel?.min ?? 280, Number.isFinite(px) ? px : 368));
+  const bars = ["tabs", "status"].reduce((sum, id) => sum + (find(tree, id)?.size?.px ?? 0), 0);
+  const height = viewport?.height > 0
+    ? Math.max(120, Math.floor(viewport.height / (zoom > 0 ? zoom : 1) - bars - 2 * FLOAT_INSET - FLOAT_FRAME))
+    : 480;
+  return { width, height };
+}
+
+// `#rrggbbaa` without its alpha: the drawer lies over terminal text, which a
+// see-through sidebar would show.
+export const opaque = (hex) => (/^#[0-9a-f]{8}$/i.test(hex ?? "") ? hex.slice(0, 7) : hex);
+
+// The window's size in window px; null outside the app.
+function viewport() {
+  try {
+    return globalThis.window?.viewport_size?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
 function place(s, ps) {
@@ -441,6 +507,15 @@ const LAYOUT_PREVIEW = { path: "mods/spaces-tree/.layout-preview.svg", text: `<s
 const pill = (n, color) => h_flex().h(15).px(5).flex_none().items_center().rounded(7)
   .bg(fade(color, "24")).text_size(10.5).font_semibold().text_color(color).child(String(n));
 
+// The list's scrollbar thumb, in the list's px: `view` the visible height,
+// `full` the whole list's, `at` how far it is scrolled. Null when it all fits.
+export function thumbGeometry(view, full, at, min = 24) {
+  if (!(view > 0) || !(full > view + 1)) return null;
+  const height = Math.min(view, Math.max(min, Math.round((view * view) / full)));
+  const travel = Math.max(0, Math.min(1, (at || 0) / (full - view)));
+  return { top: Math.round((view - height) * travel), height };
+}
+
 export function glyph(status) {
   return status === "blocked" || status === "done" ? "\u25cf" : "\u00b7";
 }
@@ -485,24 +560,26 @@ export default class SpacesTree extends View {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.scroll = ScrollHandle.new(); // the list's, for its thumb
+    this.overList = false;
     this.machines = [];
     this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
     for (const state of Object.values(this.reconnecting)) state.busy = false;
-    this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
-    this.foldedSpaces = new Set(JSON.parse(localStorage.getItem("folded.spaces") ?? "[]"));
-    this.foldedRepos = new Set(JSON.parse(localStorage.getItem("folded.repos") ?? "[]"));
-    try { this.foldedActivity = new Set(JSON.parse(localStorage.getItem("folded.activity") ?? "[]")); } catch { this.foldedActivity = new Set(); }
+    // Ages from before they were shared state (see Drawer): this copy's storage.
     try { this.since = JSON.parse(localStorage.getItem("activity.since") ?? "{}"); } catch { this.since = {}; }
     if (!this.since || typeof this.since !== "object" || Array.isArray(this.since)) this.since = {};
+    if (shared("spaces-tree.since") === undefined && Object.keys(this.since).length) setShared("spaces-tree.since", this.since);
+    this.adoptShared();
     this.hasActivity = false;
     this.prs = JSON.parse(localStorage.getItem("prs") ?? "{}"); // space id -> { checkout, branch, pr, at }
-    this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    // Live or resting (see Drawer): the first tick wakes the live copy.
+    this.awake = false;
+    cx.timer.every(15000, cx => { if (this.awake) this.refreshMachines(cx); });
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
-    cx.timer.every(10000, (cx) => this.refreshPrs(cx));
-    cx.timer.every(30000, (cx) => { if (this.hasActivity) cx.notify(); });
+    cx.timer.every(250, (cx) => this.tick(cx));
+    cx.timer.every(10000, (cx) => { if (this.awake) this.refreshPrs(cx); });
+    cx.timer.every(30000, (cx) => { if (this.awake && this.hasActivity) cx.notify(); });
     this.icons = false;
     cx.spawn(async (cx) => {
       try {
@@ -518,10 +595,84 @@ export default class SpacesTree extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
+        if (!this.isLive()) continue;
         if (command === "move-up" || command === "move-down") this.move(command.slice(5));
         else notify({ title: `spaces-tree: unknown command ${command}`, level: "warning" });
         cx.notify();
       }
+    });
+  }
+
+  // Whether this copy is the live one (see Drawer).
+  isLive() {
+    return liveCopy(layout(), placement() !== null);
+  }
+
+  // Wakes or rests as the pin changes; while live, looks for git to ask and
+  // keeps the drawer as tall as the window.
+  tick(cx) {
+    const live = this.isLive();
+    if (live !== this.awake) {
+      this.awake = live;
+      if (live) this.wake(cx);
+      cx.notify();
+    }
+    if (!live) return;
+    this.checkNew(cx);
+    if (placement() !== null) {
+      const fit = JSON.stringify([viewport(), settings()?.zoom]);
+      if (fit !== this.fit) {
+        this.fit = fit;
+        cx.notify();
+      }
+    }
+  }
+
+  // Live again after resting, when what this copy knew may be old: git is asked
+  // about every place again (what it knew shows meanwhile), the rows appear
+  // without opening in, and the machines are looked at.
+  wake(cx) {
+    this.restored = new Set(Object.keys(this.git));
+    this.drawn = null;
+    this.refreshMachines(cx);
+  }
+
+  // Folds and conversations' ages as either copy left them in shared state.
+  // Before the first fold there, the folds this copy's storage kept.
+  adoptShared() {
+    let folds = shared("spaces-tree.folds");
+    if (!folds || typeof folds !== "object") folds = this.keptFolds();
+    const set = (list) => new Set(Array.isArray(list) ? list : []);
+    this.folded = set(folds.machines);
+    this.foldedSpaces = set(folds.spaces);
+    this.foldedRepos = set(folds.repos);
+    this.foldedActivity = set(folds.activity);
+    const since = shared("spaces-tree.since");
+    if (since && typeof since === "object" && !Array.isArray(since)) this.since = since;
+  }
+
+  // The folds kept in this copy's storage before they were shared, shared once
+  // found (only the panel's copy has them).
+  keptFolds() {
+    if (this.kept) return this.kept;
+    const read = (key) => {
+      try {
+        const list = JSON.parse(localStorage.getItem(key) ?? "null");
+        return Array.isArray(list) ? list : null;
+      } catch {
+        return null;
+      }
+    };
+    const found = { machines: read("machines.folded"), spaces: read("folded.spaces"), repos: read("folded.repos"), activity: read("folded.activity") };
+    this.kept = Object.fromEntries(Object.entries(found).map(([k, list]) => [k, list ?? []]));
+    if (Object.values(found).some(Boolean)) setShared("spaces-tree.folds", this.kept);
+    return this.kept;
+  }
+
+  saveFolds() {
+    const list = (set) => [...(set ?? [])];
+    setShared("spaces-tree.folds", {
+      machines: list(this.folded), spaces: list(this.foldedSpaces), repos: list(this.foldedRepos), activity: list(this.foldedActivity),
     });
   }
 
@@ -616,7 +767,7 @@ export default class SpacesTree extends View {
         if (machine.temporary) args.push("--temp");
         await ask(args);
         this.folded.delete(name);
-        localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+        this.saveFolds();
         delete this.reconnecting[name];
       } catch (e) {
         state.error = String(e.message ?? e);
@@ -705,7 +856,8 @@ export default class SpacesTree extends View {
         while (this.watching.has(repo)) {
           await watchFolder(repo);
           const mine = JSON.stringify([null, repo]);
-          if (this.watching.has(repo)) this.refreshGit(Object.keys(this.git).filter((k) => this.git[k]?.repo === mine), cx);
+          // A resting copy asks again when it wakes.
+          if (this.watching.has(repo) && this.awake) this.refreshGit(Object.keys(this.git).filter((k) => this.git[k]?.repo === mine), cx);
         }
       } catch { this.watching.delete(repo); }
     });
@@ -854,7 +1006,7 @@ export default class SpacesTree extends View {
         .on_click((_e, cx) => {
           if (single) return;
           folded ? this.folded.delete(m) : this.folded.add(m);
-          localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
+          this.saveFolds();
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
@@ -1013,7 +1165,7 @@ export default class SpacesTree extends View {
     const nextSince = trackSince(this.since, observations, now, live);
     if (!same(nextSince, this.since)) {
       this.since = nextSince;
-      try { localStorage.setItem("activity.since", JSON.stringify(nextSince)); } catch { /* outside the app */ }
+      setShared("spaces-tree.since", nextSince);
     }
     const items = shown.flatMap(({ w, g, review, env }) => {
       const pr = g?.linked || review ? this.prs[w.id]?.pr ?? null : null;
@@ -1052,7 +1204,7 @@ export default class SpacesTree extends View {
   toggleActivity(section, cx) {
     this.foldedActivity ??= new Set();
     this.foldedActivity.has(section) ? this.foldedActivity.delete(section) : this.foldedActivity.add(section);
-    try { localStorage.setItem("folded.activity", JSON.stringify([...this.foldedActivity])); } catch { /* outside the app */ }
+    this.saveFolds();
     cx.notify();
   }
 
@@ -1325,7 +1477,7 @@ export default class SpacesTree extends View {
       .on_click((_e, cx) => {
         cx.stop_propagation();
         folded ? this.foldedSpaces.delete(w.id) : this.foldedSpaces.add(w.id);
-        localStorage.setItem("folded.spaces", JSON.stringify([...this.foldedSpaces]));
+        this.saveFolds();
         cx.notify();
       })
       .when(blocked > 0, (el) => el.child(tally(GLYPH.blocked, blocked, t.blocked)))
@@ -1353,7 +1505,7 @@ export default class SpacesTree extends View {
       .on_click((_e, cx) => {
         cx.stop_propagation();
         folded ? this.foldedRepos.delete(repo) : this.foldedRepos.add(repo);
-        localStorage.setItem("folded.repos", JSON.stringify([...this.foldedRepos]));
+        this.saveFolds();
         cx.notify();
       })
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11));
@@ -1414,6 +1566,19 @@ export default class SpacesTree extends View {
       );
   }
 
+  // The list's scrollbar: a 3 px thumb over its right edge, faint, fading in
+  // while the pointer is on the list. The app's own bar is wider and takes its
+  // look from the theme alone. The thumb only shows where you are: scroll with
+  // the trackpad or wheel.
+  thumb(t) {
+    let at = null;
+    try {
+      at = thumbGeometry(this.scroll.viewport_size().height, this.scroll.content_size().height, this.scroll.offset().y);
+    } catch { /* not laid out yet, or outside the app */ }
+    return div().id("tree-thumb").absolute().right(2).top(at?.top ?? 0).w(3).h(at?.height ?? 0).rounded(2)
+      .bg(fade(t.dim, "80")).opacity(this.overList && at ? 1 : 0).transition("opacity", FADE);
+  }
+
   compact({ w, i, hidden }, t) {
     const dots = this.agentsOf(w).map((a) => this.dotOf(a));
     const top = dots.reduce((m, d) => (RANK[d] > RANK[m] ? d : m), null);
@@ -1431,8 +1596,16 @@ export default class SpacesTree extends View {
   }
 
   render(cx) {
+    // Resting (see Drawer): nothing, which hides the drawer's float.
+    if (!this.isLive()) {
+      this.drawn = null;
+      return div();
+    }
+    const floating = placement() !== null;
+    this.adoptShared();
     const t = ink(theme());
-    const collapsed = narrow();
+    // The drawer is always the full sidebar, whatever the panel's width.
+    const collapsed = !floating && narrow();
     // What this render draws, against the last (isNew).
     this.before = this.drawn ?? null;
     this.drawn = new Set();
@@ -1483,13 +1656,26 @@ export default class SpacesTree extends View {
     }
     // No buttons in the heading: new Spaces are C-a s or Cmd+N.
     // Medium weight throughout; Space names and headings semibold.
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13).font_family(SIDEBAR_FONT).font_medium()
+    // The drawer sizes to its content, so it is given the panel's width and the
+    // work area's height. It is opaque over the panes, and it stops its presses
+    // there, so that pressing a row is not taken as dragging the float away.
+    const drawer = floating ? drawerSize(layout(), viewport(), settings()?.zoom) : null;
+    return v_flex().id("sidebar")
+      .when(!drawer, (el) => el.size_full().bg(t.chrome))
+      .when(Boolean(drawer), (el) => el.w(drawer.width).h(drawer.height).bg(opaque(t.chrome))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
+      .min_h(0).text_size(13).font_family(SIDEBAR_FONT).font_medium()
       .when(Boolean(band), (el) => el.child(band))
       .child(h_flex().h(31).flex_none().pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
         .when(!collapsed, el => el.child(heading)))
-      .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-        .children(rows))
+      // The list, and its thumb while the pointer is on it.
+      .child(v_flex().id("tree").flex_1().min_h(0).relative()
+        .on_hover((hovered, cx) => { this.overList = hovered; cx.notify(); })
+        .child(v_flex().id("tree-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scroll().track_scroll(this.scroll)
+          .on_scroll_wheel((_e, cx) => cx.notify())
+          .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
+          .children(rows))
+        .child(this.thumb(t)))
       .when(Boolean(reviewSection), (el) => el.child(reviewSection))
       .when(Boolean(computer), (el) => el.child(computer))
       .when(collapsed, (el) => el.child(h_flex().h(28).flex_none().items_center().justify_center()
