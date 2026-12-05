@@ -17,6 +17,7 @@
     "terraform": { "command": "npx", "args": ["-y", "terraform-mcp-server"], "enabled": false },
     "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"], "enabled": false },
     "chrome-devtools": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"], "enabled": false },
+    "browser-use": { "command": "/opt/homebrew/bin/uvx", "args": ["--from", "browser-use==1.0.9", "browser-use", "--cli-mcp"], "env": { "ANONYMIZED_TELEMETRY": "false" }, "enabled": false },
     "serena": { "command": "uvx", "args": ["--from", "git+https://github.com/oraios/serena.git", "serena", "start-mcp-server"], "enabled": false },
     "repomix": { "command": "npx", "args": ["-y", "repomix", "--mcp"], "enabled": false },
     "socket": { "type": "http", "url": "https://mcp.socket.dev/", "enabled": false },

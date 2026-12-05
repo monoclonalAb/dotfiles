@@ -314,6 +314,26 @@ The global servers:
   `gcloud auth application-default login`, then `/mcp reconnect <server>`.
   Calling `run_gcloud_command` with `{"args":["version"]}` must be rejected by the
   allowlist.
+- **chrome-devtools** is Google's
+  [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp),
+  Pi's browser for checking pages (browser-use, below, is for doing tasks on
+  websites). It starts headless Google Chrome (no window to disturb
+  AeroSpace) at 1440×900 with a throwaway profile, so no saved logins, and with
+  usage statistics and CrUX lookups off. Open a page with `new_page`, then pass
+  the `pageId` it reports to the other tools (screenshots, clicks, console,
+  network, Lighthouse). Files it saves go to the system temp folder. Chrome
+  closes when `mcp-idle-stop` stops the server.
+- **firestore** is the Firebase CLI's MCP server limited by `--tools` to reading:
+  Firestore databases, collections, indexes and documents, security rules and
+  projects. Asking for a write tool (`firestore_add_document`) answers "could not
+  be found"; keep the list read-only when changing it. It signs in with
+  Application Default Credentials (`gcloud auth application-default login`), or
+  a `firebase login` account if there is one. Every Firestore tool needs an active
+  project: the model calls `firebase_update_environment` with `active_project`,
+  which saves that choice for the session's folder in the Firebase CLI's own
+  settings on this Mac (as `firebase use` does); nothing in the repository or the
+  cloud changes. [`bin/npm-mcp`](../bin/npm-mcp) runs the package's `firebase`
+  command because the entry sets `NPM_MCP_BIN`.
 - **paper** connects to Paper Desktop at `http://127.0.0.1:29979/mcp` when a file
   is open, and can edit the open design. While Paper is closed, each session start
   reports it as failed; run `/mcp reconnect paper` after opening Paper.
@@ -340,6 +360,23 @@ The global servers:
   limits) has no OAuth metadata, and logging in against it fails with
   `Unexpected token '<'`
   ([Firecrawl MCP docs](https://docs.firecrawl.dev/mcp-server)).
+- **browser-use** drives a real browser for tasks on websites (sign-ups,
+  settings, forms). It runs the pinned PyPI package through `uvx`
+  (`--cli-mcp`, [docs](https://docs.browser-use.com/open-source/mcp)); to
+  change the pin, edit the version in `pi/mcp.json` and `omp/mcp.json`. The
+  model writes Python for `browser_exec` and checks pages with
+  `browser_screenshot`. Which browser it drives:
+  - Normally its own Chromium on a temporary profile, with no logins.
+  - Your everyday Chrome, with its tabs and logins, only while you have ticked
+    "Allow remote debugging for this browser instance" at
+    `chrome://inspect/#remote-debugging` and clicked Allow when it connects.
+    Untick it when the task is done.
+
+  Usage telemetry is off (`ANONYMIZED_TELEMETRY=false`), and its
+  `browser_feedback` tool, which reports to the browser-use team, is hidden.
+  Cloud browsers (`browser_login`) need a paid Browser Use account and are not
+  set up. While connected it holds about 130 MB (`uv` plus Python) until
+  `mcp-idle-stop` stops it.
 - **beacon** is a local HTTP server (`http://127.0.0.1:47321/mcp`) for the
   Beacon productivity app. Its `Authorization` header is a `!` command that
   reads the bearer secret from `~/.config/launchpad/secrets/mcp.secret` at
@@ -378,8 +415,9 @@ Ported from Pi on 2026-10-20; the two files are maintained separately.
 read-only `gcloud` and `gcp-observability`, local
 [`workspace-context`](../lib/workspace-context-mcp/README.md), and the servers
 ported from `pi/mcp.json` (`linear`, `notion`, `exa`, `firecrawl`, `paper`,
-`beacon`). OMP keeps its own OAuth sign-ins: run `/mcp reauth <name>`
-once for linear, notion and firecrawl. Everything else is disabled. This
+`beacon`); `browser-use` is listed but off, since OMP has its own `browser`.
+OMP keeps its own OAuth sign-ins: run `/mcp reauth <name>` once for linear,
+notion and firecrawl. Everything else is disabled. This
 repository enables Context7, DeepWiki and grep.app in
 [`.omp/mcp.json`](../.omp/mcp.json).
 
