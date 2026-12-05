@@ -162,6 +162,26 @@ Each conversation has one dot. Example, three agents in one Space:
 6. Next day: you click it under Saved and send it a message. It leaves Saved
    and shows `◐` again. `C-a m` a second time also takes it out (as read).
 
+The dots are the same on every computer that shows the conversation: this
+Mac's app, and another Mac's own app when this one reaches it over ssh
+([Switching computers](#switching-computers)). Example, `fix login` running on
+`erics-macbook-pro-2`:
+
+1. 10:00: it finishes. Both apps show `●`.
+2. 10:05: at the other Mac, you click it and read it. Its `●` goes in both
+   apps.
+3. 10:20: you reply there; it finishes while you are away: `●` in both again.
+4. 10:25: back here, `C-a m` saves it. Both show `■`.
+
+The `next-agent` mod writes what you read and save as two labels on the
+conversation's terminal (`next-agent.read`, `next-agent.saved`, each a `turn`
+number; `hc get <t> | jq .labels` shows them). They live in the core of the
+computer the conversation runs on, so every app connected to it sees them at
+once. Only a conversation focused while the window is on screen counts as
+read: a laptop whose display is asleep does not read the conversation left in
+front of it. Both computers need this version of the mod. A conversation no
+app has labelled yet keeps each app's own dot.
+
 Pi conversations are named by the `herdr-task-summary` extension (a 2–6 word
 title). Other agents show their own title, else their tab or program name.
 For a recap, read the latest reply or ask the agent directly. The extension
@@ -699,6 +719,7 @@ Terminal Herdr settings with no app equivalent:
 | `herdr-app status` lists `resolves outside the application directory` | A mod imports another file; mods must be one `main.js` (see above) |
 | The sidebar shows every Space | spaces-env is not loaded: the status bar has no `Personal | Work` pill. Switch to `eric` |
 | Another computer's Spaces are all Personal, or differ from its own app | That computer's Herdr app keeps the real list. Check `hc exec --on <machine> cat .config/herdr-app/shared.json \| jq '."spaces-env".assign'`; this app takes it within 15 s while the window is in front |
+| `●` To review or `■` Saved differs between two computers | The other computer's app has an older `next-agent`: pull dotfiles there, then `touch -h ~/.config/herdr-app/mods/next-agent/main.js` there. A conversation neither app has labelled yet (no `next-agent.read` in `hc get <t> \| jq .labels`) keeps each app's dot until you focus it once |
 | A worktree shows its branch, not its pull request | Lookups run every 30 s for the shown Space, 5 min for others, and need `gh auth status` to pass. The cache is the `spaces-tree` mod's localStorage in `~/.config/herdr-app/data/` |
 | A Pi conversation did not reopen after a reboot | It started before the `herdr-app-resume` extension existed (no `pi.session` label): reopen it by hand with `pi --session <file>`; `/reload` running ones once idle |
 | A review Space shows in the tree, not under Reviews | Its terminal lost the `review.pr` label (`hc get <t> \| jq .labels`). `hc label <t> review.pr=<link>` puts it back |

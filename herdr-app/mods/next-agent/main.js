@@ -13,12 +13,16 @@
 // Publishes shared("next-agent.dots") = { address: "blocked" | "review" |
 // "saved" | "working" | "idle" } for the Spaces tree and pane headers.
 //
+// To review and Saved are the same in every Herdr app that shows a conversation
+// (this Mac's, and another Mac's own app): what you read or save is written as
+// labels on the conversation's terminal, which every app reads (see Shared marks).
+//
 // A count that changed fades in (natively): drawn hidden by the render that
 // first shows it, shown by a render FRAME ms later.
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, focused, panes, run, notify, theme, shared, setShared, nextCommand } from "herdr";
+import { agents, terminals, focused, panes, run, notify, theme, shared, setShared, nextCommand, hc, window, checking } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Per-terminal review state for agent conversations: the rules of the terminal
@@ -123,6 +127,86 @@ export function dot(status, attention) {
   return status === "working" ? "working" : "idle";
 }
 
+// --- Shared marks (pure) -------------------------------------------------------
+// The ledger above lives in one Herdr app. Another Mac's own app shows the same
+// conversations when this one reaches that Mac over ssh, and kept its own To
+// review and Saved. So the mod also writes two labels on the conversation's
+// terminal. Labels live in the core of the computer the terminal runs on, and
+// every app connected to that core sees them at once:
+//
+//   next-agent.read=<turn>   reviewed at that turn: focused while the window was
+//                            on screen. The core's `turn` goes up each time the
+//                            agent stops working, so a later finish is new again.
+//   next-agent.saved=<turn>  saved (C-a m) until the work of that turn starts,
+//                            i.e. until you reply.
+//
+// A terminal no app has labelled yet (or whose core reports no turn) falls back
+// to the ledger.
+
+export const READ = "next-agent.read";
+export const SAVED = "next-agent.saved";
+
+const count = (v) => {
+  const n = typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
+
+// A terminal's turn and labels: { turn, read, saved }, each a number or null.
+export function marksOf(terminal) {
+  const labels = terminal?.labels ?? {};
+  return { turn: count(terminal?.turn), read: count(labels[READ]), saved: count(labels[SAVED]) };
+}
+
+// Labels written but not back from the core yet, laid over its marks ("" removes).
+export function withPending(m, labels = {}) {
+  const next = { ...m };
+  if (READ in labels) next.read = count(labels[READ]);
+  if (SAVED in labels) next.saved = labels[SAVED] === "" ? null : count(labels[SAVED]);
+  return next;
+}
+
+// The terminal's labels already say what `labels` sets.
+export function landed(terminal, labels) {
+  const have = terminal?.labels ?? {};
+  return Object.entries(labels).every(([k, v]) => (v === "" ? !(k in have) : have[k] === v));
+}
+
+// The turn whose work ends a save made now: this one, or the next when it is working already.
+export const saveUntil = (status, turn) => (status === "working" ? turn + 1 : turn);
+
+export function isSaved(status, m) {
+  return m.turn !== null && m.saved !== null && (m.turn < m.saved || (m.turn === m.saved && status !== "working"));
+}
+
+// The bucket the labels give, or undefined when they can't tell and the ledger decides.
+export function sharedBucket(status, m) {
+  if (m.turn === null) return undefined;
+  if (isSaved(status, m)) return "saved";
+  if (m.read === null) return undefined;
+  if (status === "blocked") return "blocked";
+  return (status === "done" || status === "idle") && m.turn > m.read ? "done" : null;
+}
+
+// The read label for the conversation in front of you, when it is behind.
+export function readLabels(m, inFront) {
+  return inFront && m.turn !== null && (m.read === null || m.read < m.turn) ? { [READ]: String(m.turn) } : null;
+}
+
+// C-a m: save until you reply, or unsave and mark read.
+export function savedLabels(status, m, save) {
+  if (m.turn === null) return null;
+  return { [READ]: String(m.turn), [SAVED]: save ? String(saveUntil(status, m.turn)) : "" };
+}
+
+// Once, when the labels start: what this app's ledger knew about a conversation
+// no app has labelled yet. Read and saved ones are labelled; an unread one is
+// left alone, so another app that read it wins.
+export function seedLabels(status, m, entry) {
+  if (m.turn === null || m.read !== null || m.saved !== null) return null;
+  if (entry?.kept) return savedLabels(status, m, true);
+  return entry && !entry.unread ? { [READ]: String(m.turn) } : null;
+}
+
 // The next agent to visit. `candidates`: [{ address, bucket }] in display order;
 // returns { target } or { message } when there is nowhere to go.
 export function pickJump(candidates, focusedAddress) {
@@ -175,11 +259,28 @@ const MARK_FONT = "Hiragino Sans";
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const FADE = 200; // a changed count fading in, ms
 const FRAME = 32; // long enough for one frame to be drawn in between
+const PENDING_MS = 15000; // a label write not back by then is given up
+const QUIET_MS = 30000; // after a failed write, automatic ones to that terminal wait
+const VISIBLE_MS = 2000; // how often to notice the window coming back on screen
 
 export default class NextAgent extends View {
   init(_props, cx) {
     this.ledger = JSON.parse(localStorage.getItem("ledger") ?? "{}");
     this.chain = JSON.parse(localStorage.getItem("chain") ?? "{}");
+    this.pending = new Map(); // address -> { labels, at }: written, not back yet
+    this.quiet = new Map(); // address -> ms until automatic writes try again
+    // Conversations the ledger knew before the labels started, still to label once.
+    let seed = null;
+    try { seed = JSON.parse(localStorage.getItem("seed") ?? "null"); } catch { /* start again */ }
+    this.seed = new Set(Array.isArray(seed) ? seed : Object.keys(this.ledger));
+    if (!Array.isArray(seed)) localStorage.setItem("seed", JSON.stringify([...this.seed]));
+    // A focused conversation counts as read only with the window on screen, so
+    // redraw when it comes back.
+    this.visible = window()?.visible;
+    cx.timer.every(VISIBLE_MS, (cx) => {
+      const visible = window()?.visible;
+      if (visible !== this.visible) { this.visible = visible; cx.notify(); }
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -189,18 +290,63 @@ export default class NextAgent extends View {
     });
   }
 
-  // Fold every live agent into the ledger; publish the dots when they change.
+  // A terminal's marks, with what this app wrote and the core has not sent back yet.
+  marks(address, terminal) {
+    const m = marksOf(terminal);
+    const p = this.pending.get(address);
+    if (!p) return m;
+    if (landed(terminal, p.labels) || Date.now() - p.at > PENDING_MS) {
+      this.pending.delete(address);
+      return m;
+    }
+    return withPending(m, p.labels);
+  }
+
+  // Set labels on a terminal, here or on another computer (its address names it).
+  label(address, labels) {
+    if (checking()) return;
+    const p = this.pending.get(address);
+    this.pending.set(address, { labels: { ...(p?.labels ?? {}), ...labels }, at: Date.now() });
+    const failed = () => {
+      this.pending.delete(address);
+      this.quiet.set(address, Date.now() + QUIET_MS);
+    };
+    hc(["label", address, ...Object.entries(labels).map(([k, v]) => `${k}=${v}`)])
+      .then((r) => { if (r?.code !== 0) failed(); }, failed);
+  }
+
+  // Fold every live agent into the ledger and its labels; publish the dots when they change.
   sync() {
     const list = agents();
     const all = terminals();
-    const created = new Map(all.map((t) => [t.address, t.created_ms ?? null]));
+    const byAddress = new Map(all.map((t) => [t.address, t]));
+    const onScreen = window()?.visible !== false;
+    const now = Date.now();
     const ledger = {};
     const dots = {};
     const buckets = {};
+    let seeded = false;
     for (const a of list) {
-      const entry = observe(this.ledger[a.address], a.status, a.focused, a.seq, created.get(a.address) ?? null);
+      const t = byAddress.get(a.address);
+      const created = t?.created_ms ?? null;
+      const before = this.ledger[a.address];
+      const entry = observe(before, a.status, a.focused, a.seq, created);
       ledger[a.address] = entry;
-      buckets[a.address] = bucket(a.status, entry);
+      let m = this.marks(a.address, t);
+      let want = (this.quiet.get(a.address) ?? 0) > now ? null : readLabels(m, a.focused && onScreen);
+      if (this.seed.has(a.address) && m.turn !== null) {
+        // Only the conversation the ledger knew, not a new one at a reused address.
+        const same = before && (before.created == null || created == null || before.created === created);
+        if (!want && same && (this.quiet.get(a.address) ?? 0) <= now) want = seedLabels(a.status, m, entry);
+        this.seed.delete(a.address);
+        seeded = true;
+      }
+      if (want) {
+        this.label(a.address, want);
+        m = this.marks(a.address, t);
+      }
+      const fromLabels = sharedBucket(a.status, m);
+      buckets[a.address] = fromLabels === undefined ? bucket(a.status, entry) : fromLabels;
       dots[a.address] = dot(a.status, buckets[a.address]);
     }
     // Keep entries of terminals that are only briefly missing (a restart lists
@@ -213,6 +359,10 @@ export default class NextAgent extends View {
       this.ledger = ledger;
       localStorage.setItem("ledger", JSON.stringify(ledger));
     }
+    for (const address of this.seed) {
+      if (!(address in ledger)) { this.seed.delete(address); seeded = true; }
+    }
+    if (seeded) localStorage.setItem("seed", JSON.stringify([...this.seed]));
     if (!same(dots, shared(DOTS) ?? {})) setShared(DOTS, dots);
     return { list, buckets };
   }
@@ -250,10 +400,13 @@ export default class NextAgent extends View {
     } else if (command === "toggle-unread") {
       const a = list.find((x) => x.address === f?.terminal);
       if (!a) return notify({ title: "Not an agent conversation", level: "info", timeout: 2500 });
-      const created = terminals().find((t) => t.address === a.address)?.created_ms ?? null;
-      const keep = !this.ledger[a.address]?.kept;
+      const t = terminals().find((x) => x.address === a.address);
+      const created = t?.created_ms ?? null;
+      const keep = buckets[a.address] !== "saved";
       this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, a.status, a.seq, created) };
       localStorage.setItem("ledger", JSON.stringify(this.ledger));
+      const labels = savedLabels(a.status, this.marks(a.address, t), keep);
+      if (labels) this.label(a.address, labels);
       this.sync();
       notify({ title: keep ? "Saved until you reply" : "Removed from Saved", level: "info", timeout: 2000 });
     } else {
