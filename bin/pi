@@ -6,9 +6,10 @@
 # Parking: in a terminal, Pi runs as a child so it can quit while idle and come
 # back. The park-idle extension writes the session file to PI_PARK_FILE and quits
 # Pi; this script then waits in the terminal, still reported to Herdr as an idle
-# Pi, and reopens that session on focus, a click or a key, or at once when
-# PI_PARK_FILE.now exists too (/restart, after a Pi update). Runs whose options
-# a reopen could not repeat are exec'd as before and never park.
+# Pi, showing an animated graph and a note (lib/pi/idle-screen.zsh) on the
+# alternate screen. It reopens that session on focus, a click or a key, or at
+# once when PI_PARK_FILE.now exists too (/restart, after a Pi update). Runs whose
+# options a reopen could not repeat are exec'd as before and never park.
 set -eu
 
 # `pi --parked … --session <file>` starts already parked: pi-resume types it into
@@ -159,8 +160,16 @@ export PI_PARK_FILE PI_PARK_PID PI_PARK_ARGS PI_PARK_NOW
 [ -n "$start_session" ] || start_parked=false
 # Closing the pane can deliver several hangups. The first one cleans up and
 # ignores the rest: a hangup arriving while bash runs `exit` from the trap would
-# skip the EXIT trap and leave the file behind.
-cleanup() { rm -f "$PI_PARK_FILE" "$PI_PARK_FILE.now"; }
+# skip the EXIT trap and leave the file behind. A key reader still waiting would
+# take the next key typed in that terminal, and the animation would keep
+# drawing, so both go too.
+reader=
+animator=
+cleanup() {
+    [ -z "$reader" ] || kill "$reader" 2>/dev/null || :
+    [ -z "$animator" ] || kill "$animator" 2>/dev/null || :
+    rm -f "$PI_PARK_FILE" "$PI_PARK_FILE.now" "$PI_PARK_FILE.key"
+}
 trap cleanup EXIT
 trap 'trap "" HUP TERM; cleanup; exit 129' HUP
 trap 'trap "" HUP TERM; cleanup; exit 143' TERM
@@ -187,17 +196,50 @@ only_mouse_or_focus() {
     done
 }
 
+# The screen while parked: the note, then lib/pi/idle-screen.zsh in the
+# background, which clears it and plays an animated graph above it (frames from
+# idle-screen.mjs) until stopped, following resizes itself. Without zsh, Node or
+# the scripts the note stays.
+idle_screen=$(dirname "$0")/../lib/pi/idle-screen
+start_idle_screen() {
+    printf '\033[H\033[2J\033[2;3H%s' 'Pi closed while idle to free memory. Click or press a key to reopen this conversation.'
+    if [ -x /bin/zsh ] && command -v node >/dev/null 2>&1 && [ -f "$idle_screen.zsh" ]; then
+        /bin/zsh -f "$idle_screen.zsh" "$idle_screen.mjs" "$session" "$parked_at" </dev/null 2>/dev/null &
+        animator=$!
+        trap 'kill -USR1 "$animator" 2>/dev/null || :' WINCH
+    fi
+}
+stop_idle_screen() {
+    [ -n "$animator" ] || return 0
+    trap - WINCH
+    kill "$animator" 2>/dev/null || :
+    wait "$animator" 2>/dev/null || :
+    animator=
+    printf '\033[0m'
+}
+
 # Herdr keeps listing the terminal as an idle Pi. Focus, a click (on a pane that
 # is already focused, nothing else arrives) or any key wakes it (Ctrl+C too: the
 # terminal goes raw before the note shows); a focus-out alone does not, or
-# leaving a parked pane would reopen it.
+# leaving a parked pane would reopen it. The key is read in the background, so a
+# hangup or stop is handled at once rather than after the next key, and a resize
+# (SIGWINCH) interrupts `wait` to tell the animation; the key lands in
+# PI_PARK_FILE.key through fd 4, which the reader never opens by name, so a hangup
+# that removes the file cannot race the reader into making it again.
 wait_for_return() {
     stty raw -echo
     printf '\033]7501;state=idle:app=pi\033\\'
-    printf '\r\n%s\r\n' 'Pi closed while idle to free memory. Click or press a key to reopen this conversation.'
+    printf '\033[?1049h\033[?25l'
+    start_idle_screen
     printf '\033[?1004h\033[?1000h\033[?1006h'
+    exec 3<&0 4>>"$PI_PARK_FILE.key"
     while :; do
-        input=$(dd bs=1024 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+        : > "$PI_PARK_FILE.key"
+        dd bs=1024 count=1 <&3 >&4 2>/dev/null &
+        reader=$!
+        until wait "$reader"; do kill -0 "$reader" 2>/dev/null || break; done
+        reader=
+        input=$(od -An -v -tx1 < "$PI_PARK_FILE.key" | tr -d ' \n')
         [ -n "$input" ] || exit 129
         rest=$input
         while :; do
@@ -208,6 +250,9 @@ wait_for_return() {
         done
         [ -z "$rest" ] || break
     done
+    stop_idle_screen
+    exec 3<&- 4>&-
+    rm -f "$PI_PARK_FILE.key"
     printf '\033[?1006l\033[?1000l\033[?1004l'
     # The rest of the click (its release, or press and release after a focus-in)
     # must not reach Pi, where it could land on a link. A key ends the wait and is lost.
@@ -218,6 +263,7 @@ wait_for_return() {
             [ -n "$more" ] && only_mouse_or_focus "$more" || break
         done
     fi
+    printf '\033[?25h\033[?1049l'
     stty "$terminal"
     stty -echo -icanon -isig
 }
@@ -227,9 +273,11 @@ while :; do
     status=0
     if [ "$start_parked" = true ]; then
         start_parked=false
+        parked_at=
         printf '%s' "$start_session" > "$PI_PARK_FILE"
     else
         "$real_pi" "$@" || status=$?
+        parked_at=$(date +%s)
     fi
     if [ "$status" -ne 0 ] || ! [ -s "$PI_PARK_FILE" ]; then
         stty "$terminal" 2>/dev/null || :

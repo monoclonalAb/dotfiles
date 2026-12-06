@@ -9,10 +9,15 @@ reopens the same conversation in about a second.
 2. 12:20: no key, click, scroll, pointer movement or focus change has reached Pi
    and no agent run has started for two hours. The extension writes the
    session file to `PI_PARK_FILE` and quits Pi.
-3. The [`pi`](../../../bin/pi) wrapper, which started Pi as its child, prints
-   "Pi closed while idle to free memory. Click or press a key to reopen this
-   conversation." It tells Herdr it is an idle Pi, so the sidebar, Mission
-   control and `next-agent` keep the conversation.
+3. The [`pi`](../../../bin/pi) wrapper, which started Pi as its child, fills
+   the pane with an animated graph: a wave travelling from the last message
+   (10:20) towards now (12:20) and fading to a flat line, above "Pi closed while
+   idle to free memory. Click or press a key to reopen this conversation." Each
+   conversation gets its own curve; colours follow `theme`. Node works out one
+   loop of frames and exits; zsh plays it at 12 frames a second, holding about
+   3 MB and half a percent of a core, against Pi's ~180 MB. It tells Herdr it is
+   an idle Pi, so the sidebar, Mission control and `next-agent` keep the
+   conversation.
 4. 15:00: you click the pane. The focus, the click (also on a pane that already
    had focus), or any key reopens
    `pi --session <file>` with the run's trust and display flags.
@@ -47,4 +52,6 @@ bun test ./pi/extensions/park-idle/*.test.ts
 
 Unit tests cover the timer, each check that blocks parking, and which runs
 park. [`lib/pi/test_pi.py`](../../../lib/pi/test_pi.py) covers the wrapper's
-side. The in-app check is in [`docs/HERDR-APP.md`](../../../docs/HERDR-APP.md#idle-conversations).
+side, and `node --test lib/pi/idle-screen.test.mjs` the graph
+([`lib/pi/idle-screen.mjs`](../../../lib/pi/idle-screen.mjs)). The in-app check
+is in [`docs/HERDR-APP.md`](../../../docs/HERDR-APP.md#idle-conversations).
