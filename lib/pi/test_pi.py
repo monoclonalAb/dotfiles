@@ -7,6 +7,7 @@ import select
 import fcntl
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import termios
@@ -57,8 +58,10 @@ CLICK, RELEASE = b"\x1b[<0;12;7M", b"\x1b[<0;12;7m"
 class Terminal:
     """The wrapper on a pseudo-terminal, with everything it prints collected."""
 
-    def __init__(self, args, env, argv=None):
+    def __init__(self, args, env, argv=None, size=None):
         self.master, slave = pty.openpty()
+        if size:
+            self.resize(*size)
         # The pseudo-terminal is the controlling terminal, so closing it hangs up like a closed tab.
         self.proc = subprocess.Popen(argv or [str(WRAPPER), *args], stdin=slave, stdout=slave, stderr=slave, env=env,
                                      start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
@@ -78,6 +81,10 @@ class Terminal:
             if not chunk:
                 return
             self.output += chunk
+
+    def resize(self, rows, cols):
+        # The kernel sends the terminal's foreground process group SIGWINCH.
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
     def type(self, data):
         os.write(self.master, data)
@@ -121,8 +128,8 @@ class PiParkingTest(unittest.TestCase):
             "FAKE_SESSION": self.session,
         }
 
-    def start(self, *args, argv=None, **env):
-        terminal = Terminal(args, {**self.env, **env}, argv)
+    def start(self, *args, argv=None, size=None, **env):
+        terminal = Terminal(args, {**self.env, **env}, argv, size)
         self.addCleanup(terminal.close)
         return terminal
 
@@ -178,6 +185,96 @@ class PiParkingTest(unittest.TestCase):
         self.assertEqual(t.proc.wait(10), 0)
         self.assertIn(b"\x1b[?1006l\x1b[?1000l", t.output)
 
+    def with_node(self):
+        # Node beside the fake pi, so the wrapper can draw lib/pi/idle-screen.mjs; no real Pi on PATH.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("no node on PATH")
+        (self.tmp / "bin" / "node").symlink_to(node)
+
+    def graph_drawn(self, t):
+        return t.wait_for(lambda: any(0x2800 < ord(ch) <= 0x28FF for ch in t.output.decode(errors="replace")))
+
+    def left_in(self, t):
+        # Processes still in the wrapper's process group (the pseudo-terminal made it the leader).
+        return subprocess.run(["pgrep", "-g", str(t.proc.pid)], capture_output=True, text=True).stdout.split()
+
+    def test_a_parked_pane_animates_a_graph_on_the_alternate_screen_until_it_wakes(self):
+        self.with_node()
+        t = self.start(size=(24, 80))
+        self.parked(t)
+        self.assertTrue(self.graph_drawn(t), "a braille graph")
+        self.assertIn(b"\x1b[?1049h\x1b[?25l", t.output, "the alternate screen, without a cursor")
+        first = t.output.decode(errors="replace")
+        self.assertIn("Click or press a key to reopen this conversation.", first)
+        self.assertIn(";5H", first, "centred in 80 columns: 72 wide from column 5")
+
+        # Each frame after the first ends with one reset, even when nothing moved.
+        drawn = t.output.count(b"\x1b[2J")
+        frames = t.output.count(b"\x1b[0m")
+        time.sleep(2)
+        rate = (t.output.count(b"\x1b[0m") - frames) / 2
+        self.assertTrue(10 <= rate <= 14, f"{rate} frames a second, not 12")
+        self.assertEqual(t.output.count(b"\x1b[2J"), drawn, "frames change cells, they do not clear")
+        player = subprocess.run(["pgrep", "-g", str(t.proc.pid), "-f", "idle-screen.zsh"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(player), 1, "one process animates")
+        rss = int(subprocess.run(["ps", "-o", "rss=", "-p", player[0]], capture_output=True, text=True).stdout)
+        self.assertLess(rss, 10_000, f"{rss} KB held while parked")
+        node = subprocess.run(["pgrep", "-g", str(t.proc.pid), "-f", "^node .*idle-screen.mjs"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(node, [], "Node worked out the frames and exited")
+        self.assertEqual(len(self.runs()), 1)
+
+        t.type(b"x")
+        self.assertTrue(t.wait_for(lambda: len(self.runs()) == 2))
+        self.assertEqual(t.proc.wait(10), 0)
+        self.assertIn(b"\x1b[?25h\x1b[?1049l", t.output, "back to the main screen for Pi")
+        self.assertEqual(self.left_in(t), [], "the animation stopped")
+        self.assertEqual(list((Path(self.env["XDG_STATE_HOME"]) / "pi-park").iterdir()), [])
+
+    def test_a_resize_draws_the_parked_screen_again_for_the_new_size(self):
+        self.with_node()
+        t = self.start(size=(24, 80))
+        self.parked(t)
+        self.assertTrue(self.graph_drawn(t))
+        drawn = t.output.count(b"\x1b[2J")
+        before = len(t.output)
+        t.resize(30, 100)
+        self.assertTrue(t.wait_for(lambda: t.output.count(b"\x1b[2J") == drawn + 1 and NOTE in t.output[before:]))
+        self.assertIn(b";15H", t.output[before:], "drawn again for 100 columns: from column 15")
+        os.killpg(t.proc.pid, signal.SIGWINCH)  # the same size: nothing to draw again
+        time.sleep(0.5)
+        self.assertEqual(t.output.count(b"\x1b[2J"), drawn + 1)
+        self.assertEqual(len(self.runs()), 1, "a resize does not reopen it")
+
+    def test_without_node_a_parked_pane_shows_the_note(self):
+        t = self.start(size=(24, 80))
+        self.parked(t)
+        self.assertIn(b"\x1b[2;3HPi closed while idle to free memory. Click or press a key", t.output)
+
+    def test_stopping_a_parked_wrapper_leaves_nothing_reading_or_drawing_on_the_terminal(self):
+        self.with_node()
+        t = self.start(size=(24, 80))
+        self.parked(t)
+        self.assertTrue(self.graph_drawn(t))
+        park = Path(self.env["XDG_STATE_HOME"]) / "pi-park"
+        self.assertTrue(t.wait_for(lambda: (park / f"{t.proc.pid}.key").exists()))
+        time.sleep(0.2)
+        t.proc.terminate()
+        self.assertEqual(t.proc.wait(5), 143, "a stop is not held up until a key arrives")
+        self.assertEqual(list(park.iterdir()), [])
+        self.assertEqual(self.left_in(t), [], "no key reader left to take the next key, no animation left drawing")
+
+    def test_the_animation_ends_when_the_wrapper_is_killed(self):
+        self.with_node()
+        t = self.start(size=(24, 80))
+        self.parked(t)
+        self.assertTrue(self.graph_drawn(t))
+        os.kill(t.proc.pid, signal.SIGKILL)  # no trap runs
+        t.proc.wait(5)
+        def animation_left():
+            return subprocess.run(["pgrep", "-g", str(t.proc.pid), "-f", "idle-screen"], capture_output=True, text=True).stdout.split()
+        self.assertTrue(t.wait_for(lambda: not animation_left(), timeout=3), animation_left())
+
     def test_a_click_or_focus_wakes_it_without_its_mouse_reports_reaching_pi(self):
         # Clicking the pane that is already focused sends a press and a release; clicking
         # another one sends focus-in first. Neither may reach Pi (a click there could open a link).
@@ -218,7 +315,7 @@ class PiParkingTest(unittest.TestCase):
         t = self.start(argv=["/bin/zsh", "-fic", f"'{WRAPPER}'; exit 7"])
         self.parked(t)
         park = Path(self.env["XDG_STATE_HOME"]) / "pi-park"
-        self.assertEqual(len(list(park.iterdir())), 1)
+        self.assertTrue(t.wait_for(lambda: sorted(p.suffix for p in park.iterdir()) == ["", ".key"]), list(park.iterdir()))
         os.kill(t.proc.pid, signal.SIGHUP)
         t.hang_up()
         self.assertTrue(t.wait_for(lambda: not list(park.iterdir()), timeout=5), list(park.iterdir()))

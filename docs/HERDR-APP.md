@@ -603,9 +603,10 @@ back when you return to it:
 1. 10:20: Pi in `t7` finishes a reply. You work elsewhere.
 2. 12:20: nothing has reached it for two hours. The
    [`park-idle`](../pi/extensions/park-idle/README.md) extension quits Pi. The
-   `pi` wrapper keeps the terminal, shows "Pi closed while idle to free memory",
-   and still reports an idle Pi, so the sidebar row, its dot, Mission control and
-   `next-agent` (an unread finish stays unread) are unchanged.
+   `pi` wrapper keeps the terminal, shows an animated wave fading to a flat line
+   above "Pi closed while idle to free memory", and still reports an idle Pi, so
+   the sidebar row, its dot, Mission control and `next-agent` (an unread finish
+   stays unread) are unchanged.
 3. 15:00: you click `t7`. The app tells the terminal it has focus, and the same
    conversation is back in about a second. If `t7` already had focus (you left
    Herdr with it selected), the click itself does it: switching back to the app
