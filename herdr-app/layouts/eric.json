@@ -111,8 +111,7 @@
                 "mod": "spaces-tree"
               },
               "edge": "right",
-              "align": "start",
-              "peek": 10
+              "align": "start"
             }
           ]
         },

@@ -44,9 +44,9 @@
 // - Review Spaces (bin/review, C-a R: a terminal labelled review.pr) leave the
 //   tree for a Reviews section pinned at the bottom: one row per pull request
 //   with its state icon, repository and dot; merged and closed ones dim.
-// - A drawer: the eric layout also floats this mod over the right edge, where
-//   it slides out while the pointer is on it. C-a b pins it in the right-hand
-//   panel instead (see Drawer below).
+// - A drawer: the eric layout also floats this mod over the right edge, hidden
+//   until the pointer rests at the window's right edge. C-a b pins it in the
+//   right-hand panel instead (see Drawer below).
 //
 // Publishes shared "spaces-tree.order" (every Space in tree order, reviews last) and
 // "spaces-tree.agents" (shown conversations in tree order), and sets the
@@ -357,10 +357,11 @@ function toggleSidebar() {
 
 // --- Drawer -------------------------------------------------------------------
 // The eric layout runs two copies of this mod: one in the right-hand panel and
-// one floating over the work area's right edge as a drawer (`peek`). Only a
-// strip of the drawer shows until the pointer is on it; then the sidebar slides
-// out over the panes, and back a moment after the pointer leaves. C-a b pins
-// the sidebar in the panel (pane-keys' `panel`), and the drawer gives way.
+// one floating over the work area's right edge as a drawer. Nothing of the
+// drawer shows until the pointer rests at the window's right edge; then the
+// sidebar slides out over the panes, and back once the pointer has left it
+// (pointerZone, revealStep). C-a b pins the sidebar in the panel (pane-keys'
+// `panel`), and the drawer gives way.
 //
 // One copy at a time is live: it asks git and gh, publishes the order and draws.
 // The other draws nothing (which hides the float) and rests until the pin
@@ -390,6 +391,33 @@ export function liveCopy(tree, floating) {
 // more height (5 above and below, and its border), measured on 0.1.18.
 const FLOAT_INSET = 12;
 const FLOAT_FRAME = 13;
+
+// The edge that opens the drawer: the window's last 14 px (the work area's
+// padding and the pane's border, short of terminal text), where the pointer
+// rests 120 ms first, so passing through does not open it. It shuts once the
+// pointer has been off it for 300 ms.
+export const DRAWER_EDGE = 14;
+export const DRAWER_DWELL = 120;
+export const DRAWER_LINGER = 300;
+
+// Where the pointer is, in window px: "edge", "over" the open drawer (`width`:
+// its width in layout px, plus its inset and frame), or "away".
+export function pointerZone(x, windowWidth, zoom, width, open) {
+  const z = zoom > 0 ? zoom : 1;
+  if (x >= windowWidth - DRAWER_EDGE * z) return "edge";
+  if (open && x >= windowWidth - (FLOAT_INSET + width + 8) * z) return "over";
+  return "away";
+}
+
+// One look at the pointer: "open" once it has rested at the edge DWELL ms,
+// "close" once it has been away LINGER ms. `memo`: when it came to the edge
+// and when it went away, kept between looks.
+export function revealStep(memo, zone, now, open) {
+  const next = { edge: zone === "edge" ? memo?.edge ?? now : null, away: zone === "away" ? memo?.away ?? now : null };
+  if (!open && next.edge !== null && now - next.edge >= DRAWER_DWELL) return { memo: next, act: "open" };
+  if (open && next.away !== null && now - next.away >= DRAWER_LINGER) return { memo: next, act: "close" };
+  return { memo: next, act: null };
+}
 
 // The drawer's size in layout px: the panel's width, and the height of the
 // work area it floats over (the window's, less the tab and status bars) less
@@ -578,6 +606,8 @@ export default class SpacesTree extends View {
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
     cx.timer.every(250, (cx) => this.tick(cx));
+    // Where the pointer is, for the drawer: a cheap read, redrawing only to open or shut it.
+    cx.timer.every(50, (cx) => this.pointer(cx));
     cx.timer.every(10000, (cx) => { if (this.awake) this.refreshPrs(cx); });
     cx.timer.every(30000, (cx) => { if (this.awake && this.hasActivity) cx.notify(); });
     this.icons = false;
@@ -615,6 +645,8 @@ export default class SpacesTree extends View {
     if (live !== this.awake) {
       this.awake = live;
       if (live) this.wake(cx);
+      this.drawerOn = this.drawerOut = false;
+      this.reveal = null;
       cx.notify();
     }
     if (!live) return;
@@ -626,6 +658,60 @@ export default class SpacesTree extends View {
         cx.notify();
       }
     }
+  }
+
+  // The drawer opens and shuts with the pointer (pointerZone, revealStep).
+  pointer(cx) {
+    if (!this.awake || placement() === null) return;
+    // Only while the window is in front: the app draws nothing while it is
+    // hidden (a slide would stop halfway), and a pointer that left it at the
+    // edge would otherwise keep the drawer out. It shuts at once.
+    const win = window();
+    if (!win?.visible || !win.active) {
+      this.reveal = null;
+      if (this.drawerOn) {
+        this.turn = (this.turn ?? 0) + 1;
+        this.drawerOn = this.drawerOut = false;
+        cx.notify();
+      }
+      return;
+    }
+    const size = viewport();
+    let at = null;
+    try {
+      at = globalThis.window?.mouse_position?.() ?? null;
+    } catch { /* outside the app */ }
+    if (!(size?.width > 0) || !at) return;
+    const open = Boolean(this.drawerOut);
+    const zone = pointerZone(at.x, size.width, settings()?.zoom, this.drawerWidth ?? 368, open);
+    const { memo, act } = revealStep(this.reveal, zone, Date.now(), open);
+    this.reveal = memo;
+    if (act) this.slide(act === "open", cx);
+  }
+
+  // Slides the drawer out or back. It is drawn shut first, as the app animates
+  // only a change, and drawn as nothing once shut, which hides the float and
+  // its frame.
+  slide(open, cx) {
+    const turn = (this.turn = (this.turn ?? 0) + 1);
+    if (open && !this.drawerOn) {
+      this.drawerOn = true;
+      cx.timer.after(FRAME, (cx) => {
+        if (this.turn !== turn) return;
+        this.drawerOut = true;
+        cx.notify();
+      });
+    } else if (open) {
+      this.drawerOut = true;
+    } else {
+      this.drawerOut = false;
+      cx.timer.after(SLIDE.duration + FRAME, (cx) => {
+        if (this.turn !== turn) return;
+        this.drawerOn = false;
+        cx.notify();
+      });
+    }
+    cx.notify();
   }
 
   // Live again after resting, when what this copy knew may be old: git is asked
@@ -1642,6 +1728,14 @@ export default class SpacesTree extends View {
     // ones' alerts still show.
     const act = this.activity(everywhere);
     this.hasActivity = act.blocked.length > 0 || act.review.length > 0 || act.saved.length > 0 || act.running.length > 0;
+    // The drawer, shut: nothing, which hides the float. The order and ages
+    // above are kept up all the same.
+    const drawer = floating ? drawerSize(layout(), viewport(), settings()?.zoom) : null;
+    if (drawer) this.drawerWidth = drawer.width;
+    if (drawer && !this.drawerOn) {
+      this.drawn = null;
+      return div();
+    }
     const band = collapsed ? null : this.activityBand(act, t);
     const rows = this.grouped(t, collapsed, shown);
     const reviewSection = this.reviewsSection(reviews, t, collapsed);
@@ -1657,13 +1751,10 @@ export default class SpacesTree extends View {
     // No buttons in the heading: new Spaces are C-a s or Cmd+N.
     // Medium weight throughout; Space names and headings semibold.
     // The drawer sizes to its content, so it is given the panel's width and the
-    // work area's height. It is opaque over the panes, and it stops its presses
-    // there, so that pressing a row is not taken as dragging the float away.
-    const drawer = floating ? drawerSize(layout(), viewport(), settings()?.zoom) : null;
-    return v_flex().id("sidebar")
+    // work area's height, and is opaque over the panes.
+    const sidebar = v_flex().id("sidebar")
       .when(!drawer, (el) => el.size_full().bg(t.chrome))
-      .when(Boolean(drawer), (el) => el.w(drawer.width).h(drawer.height).bg(opaque(t.chrome))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
+      .when(Boolean(drawer), (el) => el.flex_none().w(drawer.width).h(drawer.height).bg(opaque(t.chrome)))
       .min_h(0).text_size(13).font_family(SIDEBAR_FONT).font_medium()
       .when(Boolean(band), (el) => el.child(band))
       .child(h_flex().h(31).flex_none().pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
@@ -1680,5 +1771,13 @@ export default class SpacesTree extends View {
       .when(Boolean(computer), (el) => el.child(computer))
       .when(collapsed, (el) => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("unfold").text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click(toggleSidebar).child("\u00bb"))));
+    if (!drawer) return sidebar;
+    // The drawer slides by its width, its content held to the right edge so it
+    // comes in from there. It stops its presses, so that pressing a row is not
+    // taken as dragging the float away.
+    return h_flex().id("drawer").flex_none().h(drawer.height).w(this.drawerOut ? drawer.width : 0)
+      .justify_end().overflow_hidden().transition("width", SLIDE)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(sidebar);
   }
 }
