@@ -1,0 +1,269 @@
+#!/usr/bin/python3
+"""review-queue: collect your pull requests that need a reviewer, then send them in one message.
+
+The list is ~/.local/state/review-queue/queue.json (or $REVIEW_QUEUE_DIR), one
+entry per pull request: its link and a one-line summary. The /ra prompt (review
+add) writes the summary and calls `add`; /rf (review flush) calls `message`,
+and `/rf empty` calls `empty`.
+
+`message` asks GitHub (`gh pr view`) for each pull request's state, takes the
+merged and closed ones off the list, prints the message for the rest and copies
+it to the clipboard. The list stays until `empty`, which saves the old list as
+last-emptied.json beside it. Notes about removed, draft or unchecked pull
+requests go to stderr, so stdout is only the message.
+"""
+
+import argparse
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+LINK = re.compile(r"^https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)(?:[/?#]\S*)?$", re.IGNORECASE)
+GH_TIMEOUT = 30
+USAGE_EXAMPLES = """examples:
+  review-queue add https://github.com/acme/web/pull/482 "Fixes the login redirect loop after a password reset"
+  review-queue list
+  review-queue remove 2                       by position in `list`, or by link
+  review-queue message                        print the message and copy it; the list stays
+  review-queue empty                          empty the list once the message is sent
+"""
+
+
+class Failure(Exception):
+    pass
+
+
+def state_dir():
+    configured = os.environ.get("REVIEW_QUEUE_DIR")
+    return Path(configured).expanduser() if configured else Path.home() / ".local" / "state" / "review-queue"
+
+
+def canonical_link(text):
+    match = LINK.match(text.strip())
+    if not match:
+        raise Failure(f"not a GitHub pull request link: {text}")
+    owner, repo, number = match.groups()
+    return f"https://github.com/{owner}/{repo}/pull/{int(number)}"
+
+
+def one_line(text):
+    line = " ".join(text.split())
+    if not line:
+        raise Failure("the summary is empty")
+    return line
+
+
+@contextlib.contextmanager
+def locked():
+    """Hold the list's lock, so sessions adding at the same time don't lose entries."""
+    folder = state_dir()
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(folder / "queue.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder / "queue.json"
+
+
+def load(path):
+    if not path.exists():
+        return []
+    try:
+        items = json.loads(path.read_text())
+    except json.JSONDecodeError as error:
+        raise Failure(f"{path} is not valid JSON ({error}); fix or delete it") from error
+    if not isinstance(items, list):
+        raise Failure(f"{path} should hold a list")
+    return items
+
+
+def save(path, items):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".queue.", delete=False) as out:
+        json.dump(items, out, indent=2)
+        out.write("\n")
+    os.replace(out.name, path)
+
+
+def same(a, b):
+    return a.lower() == b.lower()
+
+
+def count(n):
+    return f"{n} pull request" + ("" if n == 1 else "s")
+
+
+def cmd_add(args):
+    link = canonical_link(args.link)
+    summary = one_line(" ".join(args.summary))
+    with locked() as path:
+        items = load(path)
+        for item in items:
+            if same(item["link"], link):
+                item["summary"] = summary
+                verb = "updated"
+                break
+        else:
+            items.append({"link": link, "summary": summary,
+                          "added": datetime.datetime.now().astimezone().isoformat(timespec="seconds")})
+            verb = "added"
+        save(path, items)
+    print(f"{verb}: {summary} — {link}")
+    print(f"{count(len(items))} on the list")
+
+
+def cmd_list(args):
+    with locked() as path:
+        items = load(path)
+    if not items:
+        print("The list is empty.")
+        return
+    for number, item in enumerate(items, 1):
+        print(f"{number}. {item['summary']} — {item['link']}")
+
+
+def cmd_remove(args):
+    with locked() as path:
+        items = load(path)
+        if args.which.isdigit():
+            index = int(args.which) - 1
+            if not 0 <= index < len(items):
+                raise Failure(f"no entry {args.which}; the list has {len(items)}")
+        else:
+            link = canonical_link(args.which)
+            index = next((i for i, item in enumerate(items) if same(item["link"], link)), None)
+            if index is None:
+                raise Failure(f"{link} is not on the list")
+        removed = items.pop(index)
+        save(path, items)
+    print(f"removed: {removed['summary']} — {removed['link']}")
+    print(f"{count(len(items))} on the list")
+
+
+def pr_state(link):
+    """Return (state, is_draft), or None when GitHub can't be asked."""
+    if not shutil.which("gh"):
+        return None
+    try:
+        result = subprocess.run(["gh", "pr", "view", link, "--json", "state,isDraft"],
+                                capture_output=True, text=True, timeout=GH_TIMEOUT)
+        if result.returncode != 0:
+            return None
+        data = json.loads(result.stdout)
+        return data["state"], bool(data.get("isDraft"))
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError):
+        return None
+
+
+def message(items):
+    these = "this" if len(items) == 1 else "these"
+    lines = [f"Could you review {these} when you get a chance?", ""]
+    lines += [f"- {item['summary']} — {item['link']}" for item in items]
+    return "\n".join(lines) + "\n"
+
+
+def copy_to_clipboard(text):
+    if not shutil.which("pbcopy"):
+        return False
+    try:
+        subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=10)
+        return True
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def cmd_message(args):
+    # Read the list, then ask GitHub without holding the lock, so an add from
+    # another session never waits on the network.
+    with locked() as path:
+        items = load(path)
+    if not items:
+        print("The list is empty; nothing to send.", file=sys.stderr)
+        return
+
+    send, notes, done = [], [], set()
+    for item in items:
+        state = None if args.no_check else pr_state(item["link"])
+        if state is None:
+            if not args.no_check:
+                notes.append(f"couldn't check on GitHub, kept in: {item['link']}")
+            send.append(item)
+        elif state[0] in ("MERGED", "CLOSED"):
+            notes.append(f"took off the list, already {state[0].lower()}: {item['link']}")
+            done.add(item["link"])
+        else:
+            if state[1]:
+                notes.append(f"still a draft: {item['link']}")
+            send.append(item)
+
+    if send:
+        text = message(send)
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        if not args.no_copy:
+            notes.append("copied to the clipboard" if copy_to_clipboard(text) else "not copied: no clipboard")
+    else:
+        notes.insert(0, "nothing to send: every pull request on the list is merged or closed")
+
+    with locked() as path:
+        remaining = load(path)
+        if done:
+            remaining = [item for item in remaining if item["link"] not in done]
+            save(path, remaining)
+    notes.append(f"the list still has {count(len(remaining))}" if remaining else "the list is now empty")
+    for note in notes:
+        print(note, file=sys.stderr)
+
+
+def cmd_empty(args):
+    with locked() as path:
+        items = load(path)
+        if not items:
+            print("The list is already empty.")
+            return
+        backup = path.parent / "last-emptied.json"
+        save(backup, items)
+        save(path, [])
+    print(f"emptied the list ({count(len(items))}); the old list is in {backup}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0].split(": ", 1)[1],
+                                     epilog=USAGE_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    add = commands.add_parser("add", help="add a pull request, or replace its summary")
+    add.add_argument("link", help="GitHub pull request link")
+    add.add_argument("summary", nargs="+", help="one line saying what it changes")
+    add.set_defaults(run=cmd_add)
+
+    show = commands.add_parser("list", help="show the list")
+    show.set_defaults(run=cmd_list)
+
+    remove = commands.add_parser("remove", help="take one pull request off the list")
+    remove.add_argument("which", help="its number in `list`, or its link")
+    remove.set_defaults(run=cmd_remove)
+
+    show_message = commands.add_parser("message", help="print the message to send and copy it; the list stays")
+    show_message.add_argument("--no-check", action="store_true", help="don't ask GitHub which are merged or closed")
+    show_message.add_argument("--no-copy", action="store_true", help="don't copy the message to the clipboard")
+    show_message.set_defaults(run=cmd_message)
+
+    empty = commands.add_parser("empty", help="empty the list, keeping the old one in last-emptied.json")
+    empty.set_defaults(run=cmd_empty)
+
+    args = parser.parse_args()
+    try:
+        args.run(args)
+    except Failure as error:
+        print(f"review-queue: {error}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

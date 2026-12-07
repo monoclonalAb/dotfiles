@@ -73,6 +73,7 @@ consumer; do not fix generated output or add a second writer.
 | Add an MCP server | `pi/mcp.json`, and `omp/mcp.json` to keep OMP in step | Pi's built-in MCP support; `pi mcp list` connects it, then `/reload` and `/mcp`; OMP `/mcp reload` and `/mcp reauth <name>` |
 | Global skills | `pi/skills/` | `/skill` in Pi; OMP via `skills.customDirectories` in `omp/config.yml` |
 | OMP defaults, tools | `omp/` | Global deployment versus project `.omp/`; consuming task and installed harness, not the model name |
+| PRs waiting for a reviewer | `bin/review-queue`, `pi/prompts/ra.md`, `pi/prompts/rf.md` | `/ra` → `review-queue add` → `~/.local/state/review-queue/queue.json` → `/rf` → `gh pr view` per PR → message on the clipboard (`/rf empty` clears the list); `lib/review-queue/` with fake `gh` |
 | Where agents keep HTML pages | `bin/artifact`, the `HTML artifacts` section of `pi/AGENTS.md` | Store in `~/Desktop/artifacts/` (outside the repository) → `artifact list`; `lib/artifact/` with a temporary store |
 | Workspace repository index for agents | `lib/workspace-context-mcp/README.md` | Launcher → stdio MCP; Node suite, then `workspace-context-mcp doctor` |
 | Shell or editor startup | `zsh/zshenv`, `zsh/zshrc`, `nvim/init.lua` | Startup sources → command/plugin consumer; distinguish syntax from startup side effects |

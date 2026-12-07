@@ -156,6 +156,14 @@ has the same commands. Use only placeholders both harnesses expand (`$ARGUMENTS`
 - `/ship [notes]`: commit this task's changes and push straight to the current
   branch, even the default branch, with no PR. For changes small enough to skip
   review.
+- `/ra [PR] [notes]` (review add): put a PR (blank: this branch's) on a list of PRs
+  waiting for a reviewer, with a one-line summary the agent writes from it.
+  `/rf` (review flush) turns the list into one message ("Could you review
+  these…", one line and link per PR) and copies it to the clipboard. It takes
+  off PRs merged or closed meanwhile but otherwise keeps the list; `/rf empty`
+  clears it (the old list is kept in `last-emptied.json` beside it). Both call
+  [`review-queue`](../bin/review-queue), which also works by hand (`list`,
+  `remove`); the list is `~/.local/state/review-queue/queue.json`.
 - `/rho <task>`: the default way to work on a task (below).
 - `/rho-verify [notes]`: give a project its own way to prove a change (below).
 - `/poteto <task>`: work on the task in pstack's poteto-mode (below).
