@@ -48,7 +48,8 @@
 //   until the pointer rests at the window's right edge. C-a b pins it in the
 //   right-hand panel instead (see Drawer below).
 // - The list follows focus: a jump to a conversation (a top band row, C-a u,
-//   the picker) scrolls the tree just enough to show its row (follow).
+//   the picker) scrolls the tree just enough to show its row, and keeps it
+//   in view until you scroll the list yourself (follow).
 //
 // Publishes shared "spaces-tree.order" (every Space in tree order, reviews last) and
 // "spaces-tree.agents" (shown conversations in tree order), and sets the
@@ -563,6 +564,15 @@ export function revealSpan(rows, targets, pad = 8) {
   }
   return null;
 }
+
+// Whether `span` (revealSpan) is in view, with the list scrolled `at` px and
+// `view` px of it showing, as its handle last laid it out.
+export function spanShows(span, at, view) {
+  return view > 0 && span.top >= at - 1 && span.top + span.height <= at + view + 1;
+}
+
+// How many frames in a row follow draws again while its row does not show.
+const FOLLOW_TRIES = 10;
 
 export function glyph(status) {
   return status === "blocked" || status === "done" ? "\u25cf" : "\u00b7";
@@ -1226,10 +1236,16 @@ export default class SpacesTree extends View {
   // Scrolls the list to the focused pane's row when focus moves: a click in
   // the top band, C-a u, the picker, a click in a pane. Only as far as shows
   // the row; none when it already shows. A shell, or a conversation in a
-  // folded Space, shows its Space's row. Scrolling by hand stays until focus
-  // moves again. The list scrolls only to one of its own children, and a row
-  // sits inside its Space's card, so the child it scrolls to is an invisible
-  // marker over the row (revealSpan), drawn after the `index` rows before it.
+  // folded Space, shows its Space's row. The list can scroll only to one of
+  // its own children, and a row sits inside its Space's card, so the child it
+  // scrolls to is an invisible marker over the row (revealSpan), drawn after
+  // the `index` rows before it.
+  // The rows can move after the jump: going to the other environment's Space,
+  // spaces-env switches environments a moment later and its Spaces replace
+  // these. So it asks on every render until you scroll the list yourself
+  // (unfollow) or focus moves again. A scroll asked for in a frame that drew
+  // no list (the drawer sliding out) is lost, so while the row does not show
+  // (spanShows) it draws again a frame later, FOLLOW_TRIES times at most.
   follow(index, cx) {
     const f = focused();
     if (!f?.space) return null;
@@ -1239,11 +1255,28 @@ export default class SpacesTree extends View {
     if (!span) return null;
     if (at !== this.followed) {
       this.followed = at;
+      this.following = true;
+      this.misses = 0;
+    }
+    if (this.following) {
       this.scroll.scroll_to_item(index);
-      // The thumb moves once the scroll has run.
-      cx?.timer.after(FRAME, (cx) => cx.notify());
+      let shows = false;
+      try {
+        shows = spanShows(span, this.scroll.offset().y, this.scroll.viewport_size().height);
+      } catch { /* not laid out yet */ }
+      if (shows) {
+        this.misses = 0;
+      } else if (this.misses < FOLLOW_TRIES) {
+        this.misses += 1;
+        cx?.timer.after(FRAME, (cx) => cx.notify());
+      }
     }
     return div().absolute().left(0).top(span.top).w(1).h(span.height);
+  }
+
+  // You scrolled the list: it stays where you put it until focus moves (follow).
+  unfollow() {
+    this.following = false;
   }
 
   // A highlight that fades in and out rather than switching: the first child of
@@ -1820,7 +1853,7 @@ export default class SpacesTree extends View {
       .child(v_flex().id("tree").flex_1().min_h(0).relative()
         .on_hover((hovered, cx) => { this.overList = hovered; cx.notify(); })
         .child(v_flex().id("tree-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scroll().track_scroll(this.scroll)
-          .on_scroll_wheel((_e, cx) => cx.notify())
+          .on_scroll_wheel((_e, cx) => { this.unfollow(); cx.notify(); })
           .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
           .children(rows)
           .when(Boolean(marker), (el) => el.child(marker)))

@@ -143,9 +143,11 @@ layout if a file breaks the window.
   wheel, as it cannot be dragged. When you go to a conversation (a top band
   row, `C-a u`, the [conversation picker](#conversation-picker), a click in a
   pane), the tree scrolls just enough to show its row; a shell, or a
-  conversation in a folded Space, shows its Space's row. The shut drawer
-  does this when it next slides out. A row already on screen stays put, and a
-  scroll by hand stays until you go somewhere else.
+  conversation in a folded Space, shows its Space's row. It keeps the row in
+  view while the tree changes, as when a jump into the other environment
+  swaps its Spaces a moment later. The shut drawer does this when it next
+  slides out. A row already on screen stays put. Scroll the tree yourself and
+  it stays where you put it until you go somewhere else.
 - **Tab bar:** only the tabs, from the left edge. New tab: `Cmd+T` or
   `C-a C-c`. No window buttons (close, minimise, full screen): macOS always
   keeps them, so the layout's `traffic_lights` puts them outside the window at
