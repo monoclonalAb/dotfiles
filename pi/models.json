@@ -47,6 +47,34 @@
         }
       ]
     },
+    "chutes": {
+      "baseUrl": "https://llm.chutes.ai/v1",
+      "api": "openai-completions",
+      "apiKey": "!/usr/bin/security find-generic-password -a pi -s chutes -w",
+      "models": [
+        {
+          "id": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+          "name": "DeepSeek V4.1 Flash 1017 Uncensored (Dealign)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.25,
+            "output": 1.07,
+            "cacheRead": 0.025,
+            "cacheWrite": 0
+          },
+          "compat": {
+            "supportsReasoningEffort": false,
+            "maxTokensField": "max_tokens"
+          }
+        }
+      ]
+    },
     "anthropic": {
       "models": [
         {

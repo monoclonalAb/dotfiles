@@ -26,6 +26,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 Also app-aware: [`bin/theme`](../bin/theme) (writes the flavour into the app's
 `settings.json`), [`bin/herdr-review`](../bin/herdr-review) (sends with `hc`),
 [`bin/review`](../bin/review) ([pull request reviews](#pull-request-reviews)),
+[`bin/worktree-cleanup`](../bin/worktree-cleanup) ([cleaning up worktrees](#cleaning-up-worktrees)),
 the [Pi Tasks launcher](../herdr/plugins/task-launcher/README.md#in-the-herdr-app)
 (`app-rpc.mjs`) and the
 [`herdr-task-summary`](../pi/extensions/herdr-task-summary/summary.ts) Pi
@@ -267,6 +268,7 @@ change tabs or move worktrees.
 | `C-a R` | [Review a pull request](#pull-request-reviews): a popup asks for its link, then its `/rho audit` starts in a Space of its own |
 | `C-a v` / `C-a V` | Review the agent's changes / whole branch in tuicr |
 | `C-a e` | This terminal's history in `$EDITOR` |
+| `C-a C-x` | [Clean up finished worktrees](#cleaning-up-worktrees): a popup lists them, the finished ones ticked, and removes what you tick |
 | `C-a h/j/k/l`, `Cmd+Alt+arrows` | The pane in that direction; in a zoomed tab, unzooms first |
 | `C-a H/J/K/L`, `Ctrl+Alt+arrows` | [Resize](#resizing-panes): move the pane's edge left / down / up / right; after `C-a H/J/K/L`, `H/J/K/L` alone repeat |
 | `` C-a ` ``, `C-a Tab` / `C-a S-Tab` | Last pane, next / previous pane in this tab |
@@ -424,7 +426,7 @@ are not live terminals, so opening it never resizes or types into a terminal.
 
 ## Popups
 
-`C-a t`, `C-a v`, `C-a V`, `C-a e` and `C-a R` open a terminal in a dialog with a small bar.
+`C-a t`, `C-a v`, `C-a V`, `C-a e`, `C-a R` and `C-a C-x` open a terminal in a dialog with a small bar.
 The dialog closes when its program exits; closing it first (click outside or
 `×`) ends the program. `Esc` goes to the program.
 
@@ -477,6 +479,57 @@ of the Space you work in. Example:
   else the one you are in.
 - [`bin/review`](../bin/review) labels the Space's terminal
   `review.pr=<link>`; that label is what puts it under Reviews.
+
+## Cleaning up worktrees
+
+`C-a C-x`, or **Clean up worktrees** in the command palette (`Cmd+Shift+P`),
+opens a checklist of the worktrees that Pi Tasks and the app's worktree dialog
+leave in `~/.herdr/worktrees`. Example:
+
+1. 17:00: you press `C-a C-x`. The popup says "Checking worktrees…" for about
+   ten seconds while it asks git, GitHub and Herdr about each one.
+2. It lists three groups. **Finished**, already ticked: `update passives and
+   non-passives`, whose pull request #321 merged yesterday, and `mcp-idle-stop`,
+   whose Space you closed last week. **Your call**, not ticked: `audit issue
+   thoroughly`, with nothing committed and a Pi reply you have not read.
+   **Kept**, which cannot be ticked: `fix finances section bugs`, with 32
+   uncommitted changes.
+3. `j`/`k` move. The lines at the bottom say what the highlighted worktree
+   holds and what removing it does ("closes 1 Space and ends 1 conversation,
+   deletes … (555 MB). The branch stays."). `Space` ticks or unticks it; `a`
+   ticks every Finished one, or none.
+4. `Enter`, then `y`. Each ticked worktree's Spaces close, then
+   `git worktree remove` deletes its folder. A line per worktree says it was
+   removed, or why it was skipped. `Enter` closes the popup.
+
+The groups:
+
+- **Finished:** its pull request is merged or closed with no commits after
+  it, or it holds nothing the main branch lacks. Nothing in it is uncommitted,
+  nothing outside its Space uses the folder, and every conversation in its
+  Space is read, idle and not Saved.
+- **Your call:** removable, but look first: an unread or Saved conversation, a
+  program such as Neovim open in its Space, git-ignored files that differ from
+  the main checkout's (an edited `.env.local`, scratch scripts), a Space with
+  nothing committed (findings may live only in its conversation), or a Space
+  whose terminals now work in another folder.
+- **Kept:** uncommitted or untracked changes, commits in no pull request, an
+  open or draft pull request (also a new one on a merged branch's name), an
+  agent working or asking, a program or another Space's terminal in the folder,
+  a locked worktree, or a folder that is not a worktree.
+
+- Each worktree is checked again just before it goes. If anything changed (a
+  new commit or file, an unread reply, a new Space), it is skipped.
+- Branches stay. `~/.local/state/worktree-cleanup/removed.jsonl` has a line
+  per worktree with its branch and commit, the `git worktree add` command that
+  brings it back, and each ended conversation's session file
+  (`pi --session <file>` reopens it).
+- It looks at this computer only: `~/.herdr/worktrees` (or
+  `worktrees.directory` in the app's `settings.json`), Worktrunk's
+  `~/.worktrees`, and any linked worktree a Space here was made in. The app
+  must be running, since its Spaces decide what is in use.
+- From a shell, `worktree-cleanup --list` prints the groups and changes
+  nothing; `worktree-cleanup` alone is the checklist.
 
 ## Review mode
 

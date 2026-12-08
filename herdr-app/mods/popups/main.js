@@ -8,6 +8,8 @@
 //   popups.scrollback     the focused terminal's history in $EDITOR
 //   popups.pr-review      asks for a pull request's link, then starts its /rho audit
 //                         in a Space of its own (bin/review)
+//   popups.cleanup        finished worktrees to tick and remove, closing their
+//                         Spaces (bin/worktree-cleanup)
 //
 // Each popup is an hc terminal without Herdr's space/tab labels (so it shows in
 // no tab), drawn in a dialog under a small bar of this mod (props { bar }).
@@ -120,6 +122,9 @@ export default class Popups extends View {
     }
     if (command === "pr-review") {
       return this.open({ title: "Review a pull request", cwd: home(), width: 0.6, height: 120, env: {}, argv: [`${home()}/.local/bin/review`] });
+    }
+    if (command === "cleanup") {
+      return this.open({ title: "Clean up worktrees", cwd: home(), width: 0.8, height: 0.8, env: {}, argv: [`${home()}/.local/bin/worktree-cleanup`] });
     }
     throw new Error(`unknown command ${command}`);
   }

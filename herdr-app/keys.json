@@ -168,6 +168,7 @@
     "ctrl-a v": "popups.review",
     "ctrl-a shift-v": "popups.review-branch",
     "ctrl-a e": "popups.scrollback",
+    "ctrl-a ctrl-x": "popups.cleanup",
 
     "ctrl-a h": "pane-keys.go:left",
     "ctrl-a j": "pane-keys.go:down",

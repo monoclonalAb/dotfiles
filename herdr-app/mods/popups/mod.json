@@ -1,1 +1,7 @@
-{ "place": "none", "title": "Popups" }
+{
+  "place": "none",
+  "title": "Popups",
+  "palette": [
+    { "title": "Clean up worktrees", "command": "popups.cleanup", "words": "remove delete finished merged worktrees spaces" }
+  ]
+}

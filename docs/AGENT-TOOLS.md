@@ -209,14 +209,6 @@ restates the goal, writes a done check that can fail, follows a short checklist
 (question, bug or feature, PR review or audit, AI decision change; or, read from
 [`pi/prompts/rho/`](../pi/prompts/rho/), refactor, speed or a measured number,
 and multi-PR plan), proves the result on real data,
-gets a second opinion from the other model family, and ships a small PR through
-the `pr` skill. It merges its own PR without asking only where
-[`rho-may-merge`](../bin/rho-may-merge) says yes (your own GitHub repositories
-under `~/Desktop/projects/personal/`, worktrees included), CI passed, the last
-review round read the code being merged, every review finding it kept is fixed,
-and the PR leaves tests and CI, lint and review rules intact. It keeps a finding
-only if it can happen on real input and has happened or would be serious. Review
-rounds build on the earlier ones and stop at three. Each code task adds a line
 to `~/.local/share/rho/ledger.tsv` (outside this repository) saying how it was
 proved and reviewed, so past work can be audited without rereading sessions. `/rho` overrides repository
 rules against committing, pushing or merging. It also covers overnight runs
@@ -226,18 +218,6 @@ skill.
 `/rho` proves each change the way the project itself says to: its guide, its
 check command and its saved cases. When a project has no way to run what a task
 changed, `/rho` adds one to the project during the task by following
-[`pi/prompts/rho-verify.md`](../pi/prompts/rho-verify.md): a command beside the
-existing ones, a safe mode where a write leaves the code, and a line in the
-project's guide saying what done means. It is fitted to the kind of project (web
-page, backend, CLI or library), no bigger than the task needs, and there is no
-separate verify skill or agent folder. It adds nothing for questions, docs-only
-changes or someone else's PR. `/rho-verify [notes]` runs the same steps on
-purpose. Status and next steps:
-[plan](plans/active/2026-11-03-rho-workflow.md).
-
-[`pi-agent`](../bin/pi-agent) runs a helper agent: a separate `pi -p` process
-with no session, skills or MCP servers, and no extensions except
-`omp-anthropic-route`, so it cannot touch the caller's Herdr pane. `-m other`
 picks the other model family than the calling session (Claude or GPT), which is
 how `/rho` gets its second opinion. `-m claude`, `gpt` (GPT-6.2 Sol), `fast`
 (GPT-6 Luna) and pstack's names also work. `-f` loads `codex-fast`, which is

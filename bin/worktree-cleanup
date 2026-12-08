@@ -1,0 +1,1009 @@
+#!/usr/bin/python3
+"""Find finished Git worktrees and remove the ones you tick.
+
+Looks at every worktree in the Herdr app's worktree folder (~/.herdr/worktrees,
+or `worktrees.directory` in the app's settings.json), Worktrunk's ~/.worktrees,
+and any other linked worktree a local Herdr Space was made in. Each one lands in
+one of three groups:
+
+  Finished   its pull request is merged or closed, or it holds nothing that is
+             not on the main branch already, and nothing in it is unsaved or in
+             use. Ticked to start with.
+  Your call  removable, but something may still matter: an unread or saved
+             conversation, a program such as Neovim open in its Space, git-ignored
+             files that differ from the main checkout's, or a Space with
+             nothing committed. Not ticked.
+  Kept       never removed here: uncommitted changes, commits not in any pull
+             request, an open pull request, an agent working or asking, or a
+             program outside its Space using the folder.
+
+Removing one closes the Herdr Spaces made in it (ending their terminals) and
+runs `git worktree remove` without --force. The branch stays, so
+`git worktree add <path> <branch>` brings the folder back; a closed Pi
+conversation reopens with `pi --session <file>`. Both are logged, one JSON line
+per worktree, in ~/.local/state/worktree-cleanup/removed.jsonl. Each worktree is
+checked again just before it goes, and skipped if anything changed.
+
+C-a C-x in the Herdr app (herdr-app/mods/popups) runs this in a popup.
+
+  worktree-cleanup           the checklist (in a terminal)
+  worktree-cleanup --list    what it would do, changing nothing
+  worktree-cleanup --json    the same as JSON
+"""
+
+import argparse
+import calendar
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+LOG = ".local/state/worktree-cleanup/removed.jsonl"
+FINISHED, ASK, KEEP = "finished", "ask", "keep"
+GROUPS = ((FINISHED, "Finished"), (ASK, "Your call"), (KEEP, "Kept"))
+SHELLS = {"zsh", "-zsh", "bash", "-bash", "sh", "-sh", "fish", "dash", "ksh", "nu", "login"}
+# Git-ignored folders and files that tools make again; anything else ignored
+# counts only if it differs from the main checkout's copy (.env files that
+# Worktrunk and Pi Tasks copy in are the same as the original).
+GENERATED = {
+    "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "dist", "build", "out", ".next", ".turbo", ".cache", "coverage", "target", ".astro", ".vercel",
+    ".svelte-kit", ".parcel-cache", ".nuxt", ".output", "test-results", "playwright-report",
+    ".test-browsers", ".DS_Store", ".eslintcache", ".gradle", ".dart_tool", "DerivedData", "Pods",
+    ".harness", "dist-review", "next-env.d.ts", ".firebase", ".wrangler", ".expo",
+}
+GENERATED_SUFFIXES = (".tsbuildinfo", ".pyc", ".log")
+PR_FIELDS = "number,state,isDraft,title,url,headRefName,headRefOid,mergedAt,closedAt,updatedAt"
+PR_PAGE = 300
+
+
+class CleanupError(Exception):
+    pass
+
+
+def search_path(env):
+    # The popup and hotkeys get the app's environment, not a login shell.
+    home = env.get("HOME", str(Path.home()))
+    return f"{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def run(args, env, cwd=None, timeout=60):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, env=env, cwd=cwd, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(args, 127, "", str(error))
+
+
+def inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def real(path):
+    return os.path.realpath(os.path.expanduser(path)) if path else None
+
+
+def plural(n, word, many=None):
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
+def ago(stamp, now):
+    """'3d ago' for an ISO time GitHub gives, '' when unknown."""
+    if not stamp:
+        return ""
+    try:
+        then = calendar.timegm(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return ""
+    seconds = max(0, now - then)
+    for size, unit in ((86400 * 365, "y"), (86400 * 30, "mo"), (86400, "d"), (3600, "h"), (60, "m")):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit} ago"
+    return "just now"
+
+
+def human_size(kb):
+    if kb is None:
+        return ""
+    size = float(kb) * 1024
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.0f} {unit}" if unit in ("B", "KB", "MB") else f"{size:.1f} {unit}"
+        size /= 1024
+    return ""
+
+
+# --- What the machine says -----------------------------------------------------
+
+class World:
+    """One look at Herdr, the core's terminals, running processes and GitHub.
+    `refresh()` takes a new look at everything but GitHub's answers."""
+
+    def __init__(self, env):
+        self.env = env
+        self.home = env.get("HOME", str(Path.home()))
+        self.prs = {}          # owner/repo -> {"by_head": {...}, "error": str|None}
+        self.pr_lock = threading.Lock()
+        self.refresh()
+
+    def refresh(self):
+        listed = run(["herdr-app", "ls"], self.env, timeout=20)
+        if listed.returncode != 0:
+            raise CleanupError("The Herdr app is not running: open it first, since its Spaces "
+                               "decide what is safe to remove. "
+                               + (listed.stderr or listed.stdout).strip()[:200])
+        try:
+            spaces = json.loads(listed.stdout)["spaces"]
+        except (ValueError, KeyError, TypeError):
+            raise CleanupError("herdr-app ls gave an answer this does not understand.")
+        # Only this computer's Spaces: their folders are on this disk.
+        self.spaces = [s for s in spaces if not s.get("machine")]
+        for s in self.spaces:
+            s["real"] = real(s.get("folder"))
+        terms = run(["hc", "ls", "--json"], self.env, timeout=20)
+        try:
+            self.terminals = json.loads(terms.stdout)["terminals"] if terms.returncode == 0 else []
+        except (ValueError, KeyError, TypeError):
+            self.terminals = []
+        self.where = {t.get("address"): t for t in self.terminals}
+        self.details = {}
+        self.processes = self._processes()
+        self.parents = self._parents()
+
+    def _processes(self):
+        """[(pid, name, cwd)] of every process, from lsof."""
+        out = run(["lsof", "-d", "cwd", "-Fpcn"], self.env, timeout=30).stdout
+        found, pid, name = [], None, ""
+        for line in out.splitlines():
+            if line.startswith("p"):
+                pid, name = int(line[1:]), ""
+            elif line.startswith("c"):
+                name = line[1:]
+            elif line.startswith("n") and pid is not None:
+                found.append((pid, name, line[1:]))
+        return found
+
+    def _parents(self):
+        parents = {}
+        for line in run(["ps", "-axo", "pid=,ppid="], self.env, timeout=20).stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                parents[int(parts[0])] = int(parts[1])
+        return parents
+
+    def ancestors(self, pid):
+        chain = set()
+        while pid and pid not in chain:
+            chain.add(pid)
+            pid = self.parents.get(pid)
+        return chain
+
+    def descends(self, pid, roots):
+        seen = set()
+        while pid and pid not in seen:
+            if pid in roots:
+                return True
+            seen.add(pid)
+            pid = self.parents.get(pid)
+        return False
+
+    def terminal(self, address):
+        """hc get, once per look."""
+        if address not in self.details:
+            got = run(["hc", "get", address], self.env, timeout=20)
+            try:
+                self.details[address] = json.loads(got.stdout) if got.returncode == 0 else {}
+            except ValueError:
+                self.details[address] = {}
+        return self.details[address]
+
+    def pull_requests(self, repo, branch, cwd):
+        """(pull request or None, error or None) for a branch of a GitHub repo.
+        Lists the repository's recent pull requests once, then asks for a branch
+        that list leaves out."""
+        with self.pr_lock:
+            known = self.prs.get(repo)
+        if known is None:
+            got = run(["gh", "pr", "list", "--repo", repo, "--state", "all", "--limit", str(PR_PAGE),
+                       "--json", PR_FIELDS], self.env, cwd=cwd, timeout=60)
+            known = {"by_head": {}, "error": None}
+            listed = parse_prs(got)
+            if isinstance(listed, str):
+                known["error"] = listed
+            else:
+                for pr in listed:
+                    known["by_head"].setdefault(pr.get("headRefName"), []).append(pr)
+            with self.pr_lock:
+                self.prs.setdefault(repo, known)
+                known = self.prs[repo]
+        if known["error"]:
+            return None, known["error"]
+        prs = known["by_head"].get(branch)
+        if prs is None:
+            got = run(["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "10",
+                       "--json", PR_FIELDS], self.env, cwd=cwd, timeout=60)
+            prs = parse_prs(got)
+            if isinstance(prs, str):
+                return None, prs
+            with self.pr_lock:
+                known["by_head"][branch] = prs
+        return prs, None
+
+
+def parse_prs(got):
+    """gh's list of pull requests, or its error as a short string."""
+    if got.returncode == 0:
+        try:
+            listed = json.loads(got.stdout or "[]")
+            if isinstance(listed, list):
+                return [pr for pr in listed if isinstance(pr, dict)]
+        except ValueError:
+            pass
+        return "gh gave an answer this does not understand"
+    lines = (got.stderr or got.stdout).strip().splitlines()
+    return (lines[-1] if lines else "gh failed")[:120]
+
+
+def pick_pr(prs, head):
+    """The pull request that decides a branch's worktree: an open one first (a
+    branch reused after a merge is still in use), else the one at its commit,
+    else the latest."""
+    if not prs:
+        return None
+    open_ = [pr for pr in prs if pr.get("state") == "OPEN"]
+    if open_:
+        return open_[0]
+    for pr in prs:
+        if pr.get("headRefOid") == head:
+            return pr
+    return sorted(prs, key=lambda pr: pr.get("updatedAt") or "", reverse=True)[0]
+
+
+# --- One worktree -------------------------------------------------------------
+
+def git(path, *args, env, timeout=60):
+    return run(["git", "-C", path, *args], env, timeout=timeout)
+
+
+def github_repo(url):
+    m = re.search(r"github\.com[:/]+([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", (url or "").strip(), re.IGNORECASE)
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def default_ref(path, env):
+    got = git(path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", env=env)
+    if got.returncode == 0 and got.stdout.strip():
+        return got.stdout.strip()
+    for ref in ("origin/main", "origin/master", "main", "master"):
+        if git(path, "rev-parse", "--verify", "-q", ref, env=env).returncode == 0:
+            return ref
+    return None
+
+
+def notable_ignored(path, main, env):
+    """Git-ignored files a tool would not make again and the main checkout
+    does not have the same copy of."""
+    out = git(path, "status", "--porcelain", "--ignored", env=env).stdout
+    notable = []
+    for line in out.splitlines():
+        if not line.startswith("!! "):
+            continue
+        rel = line[3:].strip().strip('"')
+        parts = [p for p in rel.rstrip("/").split("/") if p]
+        if any(p in GENERATED for p in parts) or rel.rstrip("/").endswith(GENERATED_SUFFIXES) or "src-tauri/gen" in rel:
+            continue
+        mine, theirs = os.path.join(path, rel), os.path.join(main or "", rel)
+        if main and os.path.exists(theirs):
+            same = run(["diff", "-rq", mine, theirs], env, timeout=20)
+            if same.returncode == 0:
+                continue
+        notable.append(rel)
+    return notable
+
+
+def inspect(world, path, now=None):
+    """Everything that decides whether a worktree can go."""
+    env, now = world.env, now or time.time()
+    item = {"path": path, "name": os.path.basename(path), "repo": os.path.basename(os.path.dirname(path)),
+            "spaces": [], "conversations": [], "programs": [], "foreign": [], "processes": [],
+            "ignored": [], "pr": None, "pr_error": None, "size_kb": None}
+    top = git(path, "rev-parse", "--show-toplevel", env=env)
+    if top.returncode != 0 or real(top.stdout.strip()) != path:
+        item["error"] = "not a git worktree"
+        return item
+    dirs = git(path, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", env=env).stdout.split()
+    if len(dirs) < 2 or real(dirs[0]) == real(dirs[1]):
+        item["error"] = "a main checkout"
+        item["main_checkout"] = True
+        return item
+    listed = git(path, "worktree", "list", "--porcelain", env=env).stdout
+    blocks = [b for b in listed.strip().split("\n\n") if b]
+    item["main"] = blocks[0].splitlines()[0][len("worktree "):] if blocks else os.path.dirname(dirs[1])
+    item["repo"] = os.path.basename(item["main"])
+    mine = [b for b in blocks if real(b.splitlines()[0][len("worktree "):]) == path]
+    item["locked"] = bool(mine) and any(l.startswith("locked") for l in mine[0].splitlines())
+    item["head"] = git(path, "rev-parse", "HEAD", env=env).stdout.strip()
+    branch = git(path, "symbolic-ref", "--short", "-q", "HEAD", env=env)
+    item["branch"] = branch.stdout.strip() if branch.returncode == 0 else None
+    status = git(path, "status", "--porcelain", env=env)
+    item["dirty"] = len(status.stdout.splitlines()) if status.returncode == 0 else None
+    item["default"] = ref = default_ref(path, env)
+    item["unique"] = None
+    if ref:
+        cherry = git(path, "cherry", ref, "HEAD", env=env)
+        if cherry.returncode == 0:
+            item["unique"] = sum(1 for l in cherry.stdout.splitlines() if l.startswith("+"))
+    if not item["branch"]:
+        holders = git(path, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", env=env)
+        item["held"] = bool(holders.stdout.strip())
+    item["github"] = github_repo(git(path, "remote", "get-url", "origin", env=env).stdout)
+    if item["branch"] and item["github"]:
+        prs, error = world.pull_requests(item["github"], item["branch"], path)
+        item["pr_error"] = error
+        pr = pick_pr(prs, item["head"])
+        if pr:
+            item["pr"] = {k: pr.get(k) for k in ("number", "state", "isDraft", "title", "url", "headRefOid")}
+            item["pr"]["when"] = pr.get("mergedAt") or pr.get("closedAt")
+            item["pr"]["ago"] = ago(item["pr"]["when"], now)
+            oid = pr.get("headRefOid")
+            if oid == item["head"]:
+                item["after_pr"] = 0
+            elif oid and git(path, "cat-file", "-e", f"{oid}^{{commit}}", env=env).returncode == 0:
+                extra = git(path, "rev-list", "--count", "HEAD", f"^{oid}", *([f"^{ref}"] if ref else []), env=env)
+                item["after_pr"] = int(extra.stdout.strip()) if extra.returncode == 0 else None
+            else:
+                item["after_pr"] = None
+    elif item["branch"] and not item["github"]:
+        item["pr_error"] = "no GitHub remote"
+    inspect_herdr(world, item)
+    # Slow on big folders, and only matters for a worktree that could go.
+    if classify(item)[0] != KEEP:
+        item["ignored"] = notable_ignored(path, item.get("main"), env)
+    return item
+
+
+def inspect_herdr(world, item):
+    """The Spaces made in the worktree, their conversations and programs, and
+    anything else using the folder."""
+    path = item["path"]
+    own_terminals, roots = set(), set()
+    mine = world.ancestors(os.getpid())
+    for space in world.spaces:
+        if not space.get("real") or not inside(space["real"], path):
+            continue
+        entry = {"id": space["id"], "name": space.get("name") or os.path.basename(path), "elsewhere": []}
+        item["spaces"].append(entry)
+        for tab in space.get("tabs", []):
+            for t in tab.get("terminals", []):
+                address = t.get("terminal")
+                own_terminals.add(address)
+                got = world.terminal(address)
+                if got.get("pid"):
+                    roots.add(got["pid"])
+                cwd = real((got.get("foreground") or {}).get("cwd") or got.get("cwd") or (world.where.get(address) or {}).get("cwd"))
+                if cwd and not inside(cwd, path):
+                    entry["elsewhere"].append(cwd)
+                status = got.get("status") or {}
+                app = status.get("app") or t.get("app")
+                if app:
+                    labels = got.get("labels") or {}
+                    turn = got.get("turn")
+                    read, saved = number(labels.get("next-agent.read")), number(labels.get("next-agent.saved"))
+                    state = status.get("state") or t.get("status") or "idle"
+                    item["conversations"].append({
+                        "terminal": address, "app": app, "state": state,
+                        "title": labels.get("task_summary") or got.get("title") or app,
+                        "session": labels.get("pi.session"),
+                        "unread": turn is not None and state in ("done", "idle") and turn > 0 and (read is None or read < turn),
+                        "saved": turn is not None and saved is not None and (turn < saved or (turn == saved and state != "working")),
+                    })
+                else:
+                    program = ((got.get("foreground") or {}).get("name") or "").rsplit("/", 1)[-1]
+                    if program and program not in SHELLS:
+                        item["programs"].append(program)
+    for t in world.terminals:
+        cwd = real(t.get("cwd"))
+        if t.get("address") not in own_terminals and cwd and inside(cwd, path):
+            item["foreign"].append(t.get("where") or t.get("address"))
+    # This command itself: run from a shell in the folder, or from its Space.
+    item["here"] = bool(roots & mine) or inside(real(os.getcwd()), path)
+    for pid, name, cwd in world.processes:
+        if cwd and pid not in mine and inside(real(cwd), path) and not world.descends(pid, roots):
+            item["processes"].append({"pid": pid, "name": name})
+
+
+def number(value):
+    return int(value) if isinstance(value, str) and value.isdigit() else (value if isinstance(value, int) else None)
+
+
+def classify(item):
+    """(group, reasons): why it is Kept, or what to weigh for Your call."""
+    keep, ask = [], []
+    if item.get("error"):
+        return KEEP, [item["error"]]
+    if item.get("here"):
+        keep.append("this command runs inside it")
+    if item.get("locked"):
+        keep.append("locked (git worktree unlock)")
+    if item.get("dirty") is None:
+        keep.append("git status failed")
+    elif item["dirty"]:
+        keep.append(plural(item["dirty"], "uncommitted change"))
+    if item.get("branch") is None and not item.get("held"):
+        keep.append("detached, with commits on no branch")
+    if item["processes"]:
+        names = sorted({p["name"] for p in item["processes"]})
+        keep.append(f"in use by {', '.join(names[:3])}" + (" …" if len(names) > 3 else ""))
+    if item["foreign"]:
+        keep.append(f"a terminal in {item['foreign'][0]} is in it")
+    for c in item["conversations"]:
+        if c["state"] == "working":
+            keep.append(f"{c['app']} is working")
+        elif c["state"] == "blocked":
+            keep.append(f"{c['app']} needs you")
+    pr, unique = item.get("pr"), item.get("unique")
+    if pr and pr["state"] == "OPEN":
+        keep.append(f"#{pr['number']} {'draft' if pr.get('isDraft') else 'open'}")
+    elif pr:
+        if item.get("after_pr") is None and unique:
+            ask.append(f"may have commits after #{pr['number']}")
+        elif item.get("after_pr"):
+            keep.append(plural(item["after_pr"], "commit") + f" after #{pr['number']}")
+    elif item.get("default") is None:
+        keep.append("no main branch to compare with")
+    elif unique is None:
+        keep.append("could not compare with main")
+    elif unique:
+        if item.get("pr_error"):
+            keep.append(plural(unique, "commit") + f" not on main; GitHub: {item['pr_error']}")
+        else:
+            keep.append(plural(unique, "commit") + " not on main, no PR")
+    unread = [c for c in item["conversations"] if c["unread"]]
+    saved = [c for c in item["conversations"] if c["saved"]]
+    if saved:
+        ask.append("saved for later")
+    if unread:
+        ask.append(f"unread reply from {unread[0]['app']}")
+    if item["programs"]:
+        ask.append(f"{', '.join(sorted(set(item['programs'])))} open")
+    if item["ignored"]:
+        ask.append("ignored files: " + ", ".join(item["ignored"][:3]) + (" …" if len(item["ignored"]) > 3 else ""))
+    if not pr and unique == 0 and item["spaces"]:
+        ask.append("nothing committed; its conversation may hold findings" if item["conversations"]
+                   else "nothing committed, but it has a Space")
+    elsewhere = sorted({p for s in item["spaces"] for p in s["elsewhere"]})
+    if elsewhere and all(s["elsewhere"] for s in item["spaces"]):
+        ask.append(f"its Space works in {short(elsewhere[0])}")
+    if keep:
+        return KEEP, keep
+    return (ASK, ask) if ask else (FINISHED, [])
+
+
+def short(path):
+    home = str(Path.home())
+    return "~" + path[len(home):] if path and inside(path, home) else path
+
+
+def summary(item):
+    """The one-line reason the list shows."""
+    pr = item.get("pr")
+    if item["group"] != FINISHED:
+        return item["reasons"][0] if item["reasons"] else ""
+    if pr:
+        verb = "merged" if pr["state"] == "MERGED" else "closed unmerged"
+        return f"#{pr['number']} {verb}" + (f" {pr['ago']}" if pr.get("ago") else "")
+    return "nothing beyond main"
+
+
+def label(item):
+    return item["spaces"][0]["name"] if item["spaces"] else item["name"]
+
+
+# --- All worktrees ------------------------------------------------------------
+
+def roots(env):
+    home = env.get("HOME", str(Path.home()))
+    folder = "~/.herdr/worktrees"
+    try:
+        settings = json.loads(Path(home, ".config/herdr-app/settings.json").read_text())
+        folder = (settings.get("worktrees") or {}).get("directory") or folder
+    except (OSError, ValueError, AttributeError):
+        pass
+    if folder.startswith("~"):
+        folder = home + folder[1:]
+    return [p for p in (real(folder), real(home + "/.worktrees")) if p and os.path.isdir(p)]
+
+
+def candidates(world):
+    """Every worktree folder: <root>/<repo>/<name>, and the linked worktrees
+    local Spaces were made in."""
+    found = []
+    for root in roots(world.env):
+        for repo in sorted(os.listdir(root)):
+            folder = os.path.join(root, repo)
+            if os.path.isdir(folder) and not os.path.islink(folder):
+                for name in sorted(os.listdir(folder)):
+                    path = os.path.join(folder, name)
+                    if os.path.isdir(path) and not os.path.islink(path):
+                        found.append(real(path))
+    for space in world.spaces:
+        folder = space.get("real")
+        if not folder or not os.path.isdir(folder) or any(inside(folder, p) for p in found):
+            continue
+        top = git(folder, "rev-parse", "--show-toplevel", env=world.env)
+        if top.returncode == 0:
+            path = real(top.stdout.strip())
+            dirs = git(path, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", env=world.env).stdout.split()
+            if len(dirs) == 2 and real(dirs[0]) != real(dirs[1]) and path not in found:
+                found.append(path)
+    return found
+
+
+def scan(env, progress=None, now=None):
+    world = World(env)
+    paths = candidates(world)
+    done = [0]
+    lock = threading.Lock()
+
+    def one(path):
+        try:
+            item = inspect(world, path, now)
+        except Exception as error:  # one odd folder must not hide the rest
+            item = {"path": path, "name": os.path.basename(path), "repo": os.path.basename(os.path.dirname(path)),
+                    "spaces": [], "conversations": [], "error": f"check failed: {type(error).__name__}: {error}"}
+        with lock:
+            done[0] += 1
+            if progress:
+                progress(done[0], len(paths))
+        return item
+
+    with ThreadPoolExecutor(12) as pool:
+        items = [i for i in pool.map(one, paths) if not i.get("main_checkout")]
+    for item in items:
+        item["group"], item["reasons"] = classify(item)
+    removable = [i for i in items if i["group"] != KEEP]
+    with ThreadPoolExecutor(8) as pool:
+        for item, size in zip(removable, pool.map(lambda i: folder_size(i["path"], env), removable)):
+            item["size_kb"] = size
+    order = {g: n for n, (g, _) in enumerate(GROUPS)}
+    items.sort(key=lambda i: (order[i["group"]], i["repo"].lower(), label(i).lower()))
+    return world, items
+
+
+def folder_size(path, env):
+    got = run(["du", "-sk", path], env, timeout=60)
+    try:
+        return int(got.stdout.split()[0])
+    except (IndexError, ValueError):
+        return None
+
+
+# --- Removing -----------------------------------------------------------------
+
+def remove(world, item, now=None, settle=10.0):
+    """Close the item's Spaces, then remove the worktree. Returns (ok, message).
+    Looks again first and does nothing if the worktree changed."""
+    env = world.env
+    world.refresh()
+    fresh = inspect(world, item["path"], now)
+    fresh["group"], fresh["reasons"] = classify(fresh)
+    rank = {FINISHED: 0, ASK: 1, KEEP: 2}
+    if rank[fresh["group"]] > rank[item["group"]]:
+        return False, "changed since the list: " + "; ".join(fresh["reasons"])
+    if fresh.get("head") != item.get("head"):
+        return False, "changed since the list: it has a new commit"
+    if {s["id"] for s in fresh["spaces"]} - {s["id"] for s in item["spaces"]}:
+        return False, "changed since the list: a new Space opened in it"
+    for space in fresh["spaces"]:
+        closed = run(["herdr-app", "do", "space.close", "--id", space["id"], "--confirmed", "true"], env, timeout=30)
+        reply = closed.stdout.strip()
+        if closed.returncode != 0 or '"error"' in reply:
+            return False, f"could not close the Space {space['name']}: {(reply or closed.stderr).strip()[:160]}"
+    deadline = time.time() + settle
+    while fresh["spaces"]:
+        world.processes = world._processes()
+        if not any(inside(real(cwd), item["path"]) for _, _, cwd in world.processes if cwd):
+            break
+        if time.time() > deadline:
+            record(env, fresh, "Space closed; a program still used the folder")
+            return False, "its Space closed, but a program still uses the folder; the worktree stays"
+        time.sleep(0.25)
+    gone = run(["git", "-C", fresh["main"], "worktree", "remove", item["path"]], env, timeout=120)
+    if gone.returncode != 0:
+        why = "git worktree remove: " + (gone.stderr or gone.stdout).strip()[:200]
+        if fresh["spaces"]:
+            record(env, fresh, "Space closed; " + why)
+        return False, why
+    record(env, fresh, "removed")
+    return True, "removed" + (f", closed {plural(len(fresh['spaces']), 'Space')}" if fresh["spaces"] else "")
+
+
+def record(env, item, outcome):
+    path = Path(env.get("HOME", str(Path.home())), LOG)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "outcome": outcome, "path": item["path"], "main": item.get("main"),
+        "branch": item.get("branch"), "head": item.get("head"),
+        "pr": item["pr"]["url"] if item.get("pr") else None,
+        "spaces": [s["name"] for s in item["spaces"]],
+        "conversations": [{"title": c["title"], "session": c["session"]} for c in item["conversations"]],
+        "restore": f"git -C {item.get('main')} worktree add {item['path']} {item.get('branch') or item.get('head')}",
+    }
+    with path.open("a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
+# --- The checklist --------------------------------------------------------------
+
+class Checklist:
+    """Rows, cursor and ticks, apart from drawing. Finished rows start ticked;
+    Kept rows can be looked at but never ticked."""
+
+    def __init__(self, items):
+        self.items = items
+        self.ticked = {i["path"] for i in items if i["group"] == FINISHED}
+        self.cursor = 0
+        self.message = ""
+
+    def rows(self):
+        """[('head', group, title, count) | ('item', index)] in display order."""
+        out = []
+        for group, title in GROUPS:
+            members = [n for n, i in enumerate(self.items) if i["group"] == group]
+            if members:
+                out.append(("head", group, title, len(members)))
+                out.extend(("item", n) for n in members)
+        return out
+
+    def current(self):
+        return self.items[self.cursor] if self.items else None
+
+    def move(self, step):
+        if self.items:
+            self.cursor = max(0, min(len(self.items) - 1, self.cursor + step))
+            self.message = ""
+
+    def toggle(self):
+        item = self.current()
+        if not item:
+            return
+        if item["group"] == KEEP:
+            self.message = "Kept: " + "; ".join(item["reasons"])
+            return
+        self.ticked ^= {item["path"]}
+        self.message = ""
+
+    def tick_all(self):
+        """Tick every Finished row, or untick everything if they all are."""
+        finished = {i["path"] for i in self.items if i["group"] == FINISHED}
+        self.ticked = set() if finished and finished <= self.ticked else finished
+
+    def chosen(self):
+        return [i for i in self.items if i["path"] in self.ticked]
+
+    def plan(self):
+        chosen = self.chosen()
+        spaces = sum(len(i["spaces"]) for i in chosen)
+        talks = sum(len(i["conversations"]) for i in chosen)
+        kb = sum(i["size_kb"] or 0 for i in chosen)
+        return chosen, spaces, talks, kb
+
+
+def describe(item):
+    """Lines for the highlighted row's detail."""
+    lines = []
+    pr = item.get("pr")
+    where = f"{item['repo']} · {item.get('branch') or 'detached'}"
+    if pr:
+        state = {"MERGED": "merged", "CLOSED": "closed unmerged", "OPEN": "draft" if pr.get("isDraft") else "open"}[pr["state"]]
+        where += f" · #{pr['number']} {state}" + (f" {pr['ago']}" if pr.get("ago") else "") + f": {pr.get('title') or ''}"
+    lines.append(where)
+    if item["spaces"]:
+        bits = []
+        for c in item["conversations"]:
+            mark = "unread" if c["unread"] else "saved" if c["saved"] else c["state"] if c["state"] in ("working", "blocked") else "read"
+            bits.append(f"{c['title']} ({mark})")
+        names = ", ".join(s["name"] for s in item["spaces"])
+        lines.append(f"Space {names}" + (": " + "; ".join(bits) if bits else ", shells only"))
+    if item["group"] != FINISHED and item["reasons"]:
+        lines.append(("Kept: " if item["group"] == KEEP else "Check first: ") + "; ".join(item["reasons"]))
+    if item["group"] != KEEP:
+        does = []
+        if item["spaces"]:
+            does.append(f"closes {plural(len(item['spaces']), 'Space')}"
+                        + (f" and ends {plural(len(item['conversations']), 'conversation')}" if item["conversations"] else ""))
+        does.append("deletes " + short(item["path"]) + (f" ({human_size(item['size_kb'])})" if item.get("size_kb") else ""))
+        lines.append("Removing " + ", ".join(does) + ". The branch stays.")
+    else:
+        lines.append(short(item["path"]))
+    return lines
+
+
+def tui(env):
+    import curses
+    import locale
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")
+    state = {"done": 0, "total": 0, "result": None, "error": None}
+
+    def work():
+        try:
+            state["result"] = scan(env, lambda d, t: state.update(done=d, total=t))
+        except CleanupError as error:
+            state["error"] = str(error)
+        except Exception as error:  # shown, not a traceback in a popup
+            state["error"] = f"{type(error).__name__}: {error}"
+
+    threading.Thread(target=work, daemon=True).start()
+    return curses.wrapper(lambda screen: Screen(screen, state).loop())
+
+
+class Screen:
+    def __init__(self, screen, state):
+        import curses
+        self.c, self.s, self.state = curses, screen, state
+        curses.curs_set(0)
+        screen.timeout(100)
+        self.colours = {}
+        if curses.has_colors():
+            curses.use_default_colors()
+            for n, colour in enumerate((curses.COLOR_GREEN, curses.COLOR_YELLOW, curses.COLOR_RED, curses.COLOR_MAGENTA), 1):
+                curses.init_pair(n, colour, -1)
+            self.colours = {FINISHED: curses.color_pair(1), ASK: curses.color_pair(2), "error": curses.color_pair(3), "accent": curses.color_pair(4)}
+        self.list = None
+        self.top = 0
+        self.phase = "scan"
+        self.log = []
+
+    def colour(self, name):
+        return self.colours.get(name, 0)
+
+    def put(self, y, x, text, attr=0):
+        h, w = self.s.getmaxyx()
+        if 0 <= y < h and x < w:
+            try:
+                self.s.addnstr(y, x, text, max(0, w - x - 1), attr)
+            except self.c.error:
+                pass
+
+    def loop(self):
+        while True:
+            self.draw()
+            key = self.s.getch()
+            if key == -1:
+                continue
+            if self.handle(key) == "quit":
+                return 0
+
+    def handle(self, key):
+        c = self.c
+        if self.phase == "scan":
+            if key in (ord("q"), 27):
+                return "quit"
+            return None
+        if self.phase in ("error", "done"):
+            if key in (ord("q"), 27, 10, 13, c.KEY_ENTER):
+                return "quit"
+            return None
+        if self.phase == "confirm":
+            if key in (ord("y"), ord("Y")):
+                self.phase = "removing"
+                self.draw()
+                self.remove_chosen()
+                self.phase = "done"
+            elif key in (ord("n"), ord("N"), 27, ord("q")):
+                self.phase = "list"
+                self.list.message = ""
+            return None
+        if key in (ord("q"), 27):
+            return "quit"
+        if key in (ord("j"), c.KEY_DOWN):
+            self.list.move(1)
+        elif key in (ord("k"), c.KEY_UP):
+            self.list.move(-1)
+        elif key in (c.KEY_NPAGE, 4):
+            self.list.move(10)
+        elif key in (c.KEY_PPAGE, 21):
+            self.list.move(-10)
+        elif key in (ord("g"), c.KEY_HOME):
+            self.list.move(-len(self.list.items))
+        elif key in (ord("G"), c.KEY_END):
+            self.list.move(len(self.list.items))
+        elif key in (ord(" "), ord("x")):
+            self.list.toggle()
+        elif key == ord("a"):
+            self.list.tick_all()
+        elif key in (10, 13, c.KEY_ENTER):
+            if self.list.chosen():
+                self.phase = "confirm"
+            else:
+                self.list.message = "Nothing ticked: space ticks the highlighted row."
+        return None
+
+    def remove_chosen(self):
+        world, _ = self.state["result"]
+        chosen = self.list.chosen()
+        for n, item in enumerate(chosen, 1):
+            self.log.append(("…", item, "removing"))
+            self.draw(f"Removing {n} of {len(chosen)}…")
+            try:
+                ok, message = remove(world, item)
+            except CleanupError as error:
+                ok, message = False, str(error)
+            self.log[-1] = ("✓" if ok else "–", item, message)
+        self.draw()
+
+    def draw(self, status=None):
+        s, c = self.s, self.c
+        s.erase()
+        h, w = s.getmaxyx()
+        if self.phase == "scan":
+            if self.state["error"]:
+                self.phase = "error"
+            elif self.state["result"]:
+                self.list = Checklist(self.state["result"][1])
+                self.phase = "list"
+        if self.phase == "scan":
+            done, total = self.state["done"], self.state["total"]
+            self.put(1, 2, "Checking worktrees" + (f"… {done} of {total}" if total else "…"), c.A_BOLD)
+            self.put(3, 2, "Asking git, GitHub and Herdr what each one holds.", c.A_DIM)
+            self.put(h - 1, 2, "q close", c.A_DIM)
+        elif self.phase == "error":
+            self.put(1, 2, "Could not check the worktrees", c.A_BOLD | self.colour("error"))
+            for n, line in enumerate(wrap(self.state["error"], w - 4)):
+                self.put(3 + n, 2, line)
+            self.put(h - 1, 2, "Enter close", c.A_DIM)
+        elif self.phase in ("removing", "done"):
+            self.draw_log(status)
+        else:
+            self.draw_list()
+        s.refresh()
+
+    def draw_list(self):
+        c, lst = self.c, self.list
+        h, w = self.s.getmaxyx()
+        if not lst.items:
+            self.put(1, 2, "No worktrees to look at.", c.A_BOLD)
+            self.put(h - 1, 2, "q close", c.A_DIM)
+            return
+        detail = 5
+        body = max(3, h - detail - 3)
+        rows = lst.rows()
+        at = next(n for n, r in enumerate(rows) if r[0] == "item" and r[1] == lst.cursor)
+        if at < self.top + 1:
+            self.top = max(0, at - 1)
+        if at >= self.top + body:
+            self.top = at - body + 1
+        name_w = max(16, min(46, (w - 30) // 2))
+        repo_w = 16
+        for y, row in enumerate(rows[self.top:self.top + body]):
+            if row[0] == "head":
+                _, group, title, count = row
+                extra = ""
+                if group == FINISHED:
+                    extra = "  ticked to start with"
+                elif group == ASK:
+                    extra = "  look before ticking"
+                elif group == KEEP:
+                    extra = "  not removed here"
+                heading = f"{title.upper()} · {count}"
+                self.put(1 + y, 2, heading, c.A_BOLD | self.colour(group))
+                self.put(1 + y, 2 + len(heading), extra, c.A_DIM)
+                continue
+            item = lst.items[row[1]]
+            here = row[1] == lst.cursor
+            group = item["group"]
+            box = "   " if group == KEEP else ("[x]" if item["path"] in lst.ticked else "[ ]")
+            attr = c.A_DIM if group == KEEP else 0
+            if here:
+                attr |= c.A_BOLD
+            self.put(1 + y, 1, "›" if here else " ", self.colour("accent") | c.A_BOLD)
+            self.put(1 + y, 3, box, self.colour(group) if group != KEEP else c.A_DIM)
+            self.put(1 + y, 7, clip(label(item), name_w), attr)
+            self.put(1 + y, 8 + name_w, clip(item["repo"], repo_w), c.A_DIM)
+            self.put(1 + y, 9 + name_w + repo_w, clip(summary(item), w - 11 - name_w - repo_w), attr if group == KEEP else c.A_DIM)
+        top = h - detail - 1
+        self.put(top, 2, "─" * (w - 4), c.A_DIM)
+        item = lst.current()
+        lines = [(n, part) for n, line in enumerate(describe(item)) for part in (wrap(line, w - 4) or [""])]
+        for y, (n, line) in enumerate(lines[:detail - 1]):
+            self.put(top + 1 + y, 2, clip(line, w - 4), 0 if n == 0 else c.A_DIM)
+        chosen, spaces, talks, kb = lst.plan()
+        if self.phase == "confirm":
+            what = f"Remove {plural(len(chosen), 'worktree')}"
+            if spaces:
+                what += f", closing {plural(spaces, 'Space')}" + (f" and {plural(talks, 'conversation')}" if talks else "")
+            self.put(h - 1, 2, what + "? y / n", c.A_BOLD | self.colour("accent"))
+        elif lst.message:
+            self.put(h - 1, 2, clip(lst.message, w - 4), self.colour("error"))
+        else:
+            freed = f" ({human_size(kb)})" if kb else ""
+            keys = f"space tick · a all finished · enter remove {len(chosen)}{freed} · q close"
+            self.put(h - 1, 2, keys, c.A_DIM)
+
+    def draw_log(self, status):
+        c = self.c
+        h, w = self.s.getmaxyx()
+        ok = sum(1 for mark, _, _ in self.log if mark == "✓")
+        title = status or ("Removing…" if self.phase == "removing" and not self.log else
+                           f"Removed {plural(ok, 'worktree')}" + (f", skipped {len(self.log) - ok}" if len(self.log) > ok else ""))
+        self.put(1, 2, title, c.A_BOLD)
+        start = max(0, len(self.log) - (h - 5))
+        for n, (mark, item, message) in enumerate(self.log[start:]):
+            colour = self.colour(FINISHED) if mark == "✓" else self.colour("error") if mark == "–" else 0
+            self.put(3 + n, 2, mark, colour | c.A_BOLD)
+            self.put(3 + n, 4, clip(f"{label(item)}  {item['repo']}", 50))
+            self.put(3 + n, 56, clip(message, w - 58), c.A_DIM)
+        if self.phase == "done":
+            self.put(h - 1, 2, "Branches stay; ~/" + LOG + " has each one's restore command · Enter close", c.A_DIM)
+
+
+def clip(text, width):
+    text = text or ""
+    return text if len(text) <= width else text[:max(0, width - 1)] + "…"
+
+
+def wrap(text, width):
+    words, lines, line = text.split(), [], ""
+    for word in words:
+        if line and len(line) + 1 + len(word) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    return lines + ([line] if line else [])
+
+
+# --- Command line -----------------------------------------------------------------
+
+def public(item):
+    keys = ("path", "repo", "name", "main", "branch", "head", "group", "reasons", "pr", "pr_error", "unique",
+            "dirty", "locked", "spaces", "conversations", "programs", "foreign", "processes", "ignored", "size_kb", "error")
+    out = {k: item.get(k) for k in keys if k in item}
+    out["label"], out["summary"] = label(item), summary(item)
+    return out
+
+
+def print_list(items, out=sys.stdout):
+    for group, title in GROUPS:
+        members = [i for i in items if i["group"] == group]
+        if not members:
+            continue
+        print(f"{title} ({len(members)})", file=out)
+        for item in members:
+            size = f"  {human_size(item['size_kb'])}" if item.get("size_kb") else ""
+            print(f"  {label(item)[:44]:44}  {item['repo'][:16]:16}  {summary(item)}{size}", file=out)
+        print(file=out)
+    total = sum(i["size_kb"] or 0 for i in items if i["group"] == FINISHED)
+    finished = sum(1 for i in items if i["group"] == FINISHED)
+    print(f"{plural(finished, 'finished worktree')}" + (f", {human_size(total)}" if total else "")
+          + ". Nothing was changed; run worktree-cleanup in a terminal to remove them.", file=out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Find finished Git worktrees and remove the ones you tick.")
+    parser.add_argument("--list", action="store_true", help="print what it would do and change nothing")
+    parser.add_argument("--json", action="store_true", help="print every worktree as JSON and change nothing")
+    args = parser.parse_args(argv)
+    env = dict(os.environ)
+    env["PATH"] = search_path(env) + ":" + env.get("PATH", "")
+    if args.json or args.list or not sys.stdout.isatty():
+        try:
+            _, items = scan(env)
+        except CleanupError as error:
+            print(f"worktree-cleanup: {error}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps([public(i) for i in items], indent=1))
+        else:
+            print_list(items)
+        return 0
+    return tui(env)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

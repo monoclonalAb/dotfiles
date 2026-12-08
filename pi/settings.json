@@ -13,7 +13,7 @@
     "anthropic/claude-opus-5-5",
     "google-vertex/gemini-4-neon",
     "anthropic/claude-fable-5-2",
-    "openai-codex/gpt-6-luna",
+    "chutes/dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
     "openai-codex/gpt-6.2-sol"
   ],
   "images": {
@@ -35,5 +35,6 @@
   },
   "warnings": {
     "anthropicExtraUsage": false
-  }
+  },
+  "deviceId": "15624291-19f4-4639-a51e-bf9577fe8d51"
 }
