@@ -47,6 +47,8 @@
 // - A drawer: the eric layout also floats this mod over the right edge, hidden
 //   until the pointer rests at the window's right edge. C-a b pins it in the
 //   right-hand panel instead (see Drawer below).
+// - The list follows focus: a jump to a conversation (a top band row, C-a u,
+//   the picker) scrolls the tree just enough to show its row (follow).
 //
 // Publishes shared "spaces-tree.order" (every Space in tree order, reviews last) and
 // "spaces-tree.agents" (shown conversations in tree order), and sets the
@@ -544,6 +546,24 @@ export function thumbGeometry(view, full, at, min = 24) {
   return { top: Math.round((view - height) * travel), height };
 }
 
+// What the list scrolls to show for the focused pane: the first of `targets`
+// (row keys) drawn open, with `pad` px either side. `rows`: every row of the
+// list in order as { key, height }, 0 while folded; the list has no gaps, so
+// a row starts where the heights before it end. Null when none is drawn.
+export function revealSpan(rows, targets, pad = 8) {
+  for (const key of targets.filter(Boolean)) {
+    let y = 0;
+    for (const r of rows ?? []) {
+      if (r.key === key && r.height > 0) {
+        const top = Math.max(0, y - pad);
+        return { top, height: y + r.height + pad - top };
+      }
+      y += r.height;
+    }
+  }
+  return null;
+}
+
 export function glyph(status) {
   return status === "blocked" || status === "done" ? "\u25cf" : "\u00b7";
 }
@@ -720,6 +740,7 @@ export default class SpacesTree extends View {
   wake(cx) {
     this.restored = new Set(Object.keys(this.git));
     this.drawn = null;
+    this.followed = null;
     this.refreshMachines(cx);
   }
 
@@ -1071,7 +1092,7 @@ export default class SpacesTree extends View {
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "\u2026" : "Loading\u2026");
+    const loadingRow = m => this.fixed(div(), `machine-loading-${m ?? "local"}`, 28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "\u2026" : "Loading\u2026");
     if (!remote.length) return loading(null) && !rows.length ? [loadingRow(null)] : rows.flatMap(draw);
     const machineNames = [null, ...remote];
     // One computer at a time (spaces-env's C-a '): no headers, the label at the
@@ -1087,7 +1108,8 @@ export default class SpacesTree extends View {
       const away = this.away(m);
       if (away) return mine.flatMap(draw);
       const folded = !single && this.folded.has(m);
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      // Built where they show, so their rows are noted in order (follow).
+      const head = () => this.fixed(h_flex(), `machine-${m ?? "local"}`, 26).flex_none().px(collapsed ? 2 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (single) return;
@@ -1109,14 +1131,14 @@ export default class SpacesTree extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .when(!single, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
-      const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
+      const empty = () => this.fixed(h_flex(), `machine-new-${m ?? "local"}`, 28).flex_none().px(8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child(single ? "New space" : "New space there"));
-      if (!collapsed && rebuilt) return [head];
-      const body = folded ? [] : mine.length ? mine.flatMap(draw) : [loading(m) ? loadingRow(m) : empty];
+      if (!collapsed && rebuilt) return [head()];
       // The shown computer needs no header unless it is away (asleep, needs a login).
-      return single && connected ? body : [head, ...body];
+      const top = single && connected ? [] : [head()];
+      return [...top, ...(folded ? [] : mine.length ? mine.flatMap(draw) : [loading(m) ? loadingRow(m) : empty()])];
     });
   }
 
@@ -1187,10 +1209,41 @@ export default class SpacesTree extends View {
 
   // `el` as a row `height` px tall that slides open and shut: shut (no height,
   // transparent) while `open` is false and on the render that first draws it.
+  // While the tree's rows are built, notes the height it opens to (follow).
   grow(el, key, height, open) {
     const shown = !this.isNew(key) && open;
+    this.heights?.push({ key, height: open ? height : 0 });
     return el.id(key).h(shown ? height : 0).opacity(shown ? 1 : 0).overflow_hidden()
       .transition("height", SLIDE).transition("opacity", SLIDE);
+  }
+
+  // `el` as a row `height` px tall that never slides, noted as grow's are.
+  fixed(el, key, height) {
+    this.heights?.push({ key, height });
+    return el.id(key).h(height);
+  }
+
+  // Scrolls the list to the focused pane's row when focus moves: a click in
+  // the top band, C-a u, the picker, a click in a pane. Only as far as shows
+  // the row; none when it already shows. A shell, or a conversation in a
+  // folded Space, shows its Space's row. Scrolling by hand stays until focus
+  // moves again. The list scrolls only to one of its own children, and a row
+  // sits inside its Space's card, so the child it scrolls to is an invisible
+  // marker over the row (revealSpan), drawn after the `index` rows before it.
+  follow(index, cx) {
+    const f = focused();
+    if (!f?.space) return null;
+    const at = `${f.space}|${f.pane ?? f.terminal ?? ""}`;
+    const agent = (this.agentList ?? []).find((a) => (f.pane && a.pane === f.pane) || (f.terminal && a.address === f.terminal));
+    const span = revealSpan(this.heights, [agent && `conv-${agent.address}`, f.pane && `edit-${f.pane}`, `space-${f.space}`]);
+    if (!span) return null;
+    if (at !== this.followed) {
+      this.followed = at;
+      this.scroll.scroll_to_item(index);
+      // The thumb moves once the scroll has run.
+      cx?.timer.after(FRAME, (cx) => cx.notify());
+    }
+    return div().absolute().left(0).top(span.top).w(1).h(span.height);
   }
 
   // A highlight that fades in and out rather than switching: the first child of
@@ -1737,7 +1790,11 @@ export default class SpacesTree extends View {
       return div();
     }
     const band = collapsed ? null : this.activityBand(act, t);
+    // Every row of the list with its height, in order, as it is built (follow).
+    this.heights = [];
     const rows = this.grouped(t, collapsed, shown);
+    const marker = this.follow(rows.length, cx);
+    this.heights = null;
     const reviewSection = this.reviewsSection(reviews, t, collapsed);
     const computer = this.computerLabel(t, collapsed);
     // Rows drawn shut this time open on the next render.
@@ -1765,7 +1822,8 @@ export default class SpacesTree extends View {
         .child(v_flex().id("tree-scroll").flex_1().min_h(0).px(8).pb(14).overflow_y_scroll().track_scroll(this.scroll)
           .on_scroll_wheel((_e, cx) => cx.notify())
           .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-          .children(rows))
+          .children(rows)
+          .when(Boolean(marker), (el) => el.child(marker)))
         .child(this.thumb(t)))
       .when(Boolean(reviewSection), (el) => el.child(reviewSection))
       .when(Boolean(computer), (el) => el.child(computer))

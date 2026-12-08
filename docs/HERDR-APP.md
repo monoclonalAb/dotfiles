@@ -140,7 +140,12 @@ layout if a file breaks the window.
   [pull request reviews](#pull-request-reviews) instead of the tree. The
   tree's scrollbar is a faint 3 px line at its right edge, shown only while the
   pointer is on the tree. It shows where you are; scroll with the trackpad or
-  wheel, as it cannot be dragged.
+  wheel, as it cannot be dragged. When you go to a conversation (a top band
+  row, `C-a u`, the [conversation picker](#conversation-picker), a click in a
+  pane), the tree scrolls just enough to show its row; a shell, or a
+  conversation in a folded Space, shows its Space's row. The shut drawer
+  does this when it next slides out. A row already on screen stays put, and a
+  scroll by hand stays until you go somewhere else.
 - **Tab bar:** only the tabs, from the left edge. New tab: `Cmd+T` or
   `C-a C-c`. No window buttons (close, minimise, full screen): macOS always
   keeps them, so the layout's `traffic_lights` puts them outside the window at
