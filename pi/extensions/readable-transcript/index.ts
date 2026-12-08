@@ -29,8 +29,21 @@ type CodemodeCall = CodemodeToolDetails["calls"][number];
 
 interface HighlightCache {
   key: string;
-  theme: Theme;
+  colors: string;
   lines: string[];
+}
+
+// Every colour Pi's highlightCode uses. Renderers get Pi's `theme` proxy, the same
+// object before and after Pi switches theme (light/dark follows the terminal), so
+// the cache compares these colours rather than the object.
+const HIGHLIGHT_TOKENS = [
+  "text", "muted", "mdCodeBlock", "toolDiffAdded", "toolDiffRemoved",
+  "syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString",
+  "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation",
+] as const;
+
+function highlightColors(theme: Theme): string {
+  return HIGHLIGHT_TOKENS.map((token) => theme.getFgAnsi(token)).join("");
 }
 
 interface ToolRowState {
@@ -332,11 +345,12 @@ export function formatExpandedCodemodeOutput(output: string, theme: Theme): stri
 
 function highlightCached(state: ToolRowState, lang: string, code: string, theme: Theme): string[] {
   const key = `${lang}\0${code}`;
-  if (state.highlight?.key === key && state.highlight.theme === theme) {
+  const colors = highlightColors(theme);
+  if (state.highlight?.key === key && state.highlight.colors === colors) {
     return state.highlight.lines;
   }
   const lines = highlightCode(code, lang);
-  state.highlight = { key, theme, lines };
+  state.highlight = { key, colors, lines };
   return lines;
 }
 

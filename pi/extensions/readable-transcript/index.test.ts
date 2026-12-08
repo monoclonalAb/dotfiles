@@ -231,6 +231,27 @@ test("bash ToolExecutionComponent highlights and folds multi-line scripts while 
   expect(expanded).toContain("│ exit 0");
 });
 
+test("a bash command is recoloured after Pi switches between its light and dark themes", () => {
+  const light = setupLightTheme();
+  const dark = nativeTheme.loadThemeFromPath(join(codingAgentRoot, "dist/modes/interactive/theme/dark.json"), "truecolor");
+  const resolver = createReadableToolResolver();
+  const bashDef = resolver("bash", () => ({}));
+  const row = new ToolExecutionComponent("bash", "sh-2", { command: "echo hi" }, {}, bashDef as never, { requestRender() {} } as never, "/repo");
+  // `echo` is a shell built-in, which Pi colours with syntaxType.
+  const keyword = (theme: any) => theme.getFgAnsi("syntaxType");
+  expect(keyword(light)).not.toBe(keyword(dark));
+
+  expect(row.render(80).join("\n")).toContain(`${keyword(light)}echo`);
+
+  // Pi hands renderers one `theme` proxy, so only the instance behind it changes.
+  nativeTheme.setThemeInstance(dark);
+  row.invalidate();
+  const after = row.render(80).join("\n");
+  expect(after).toContain(`${keyword(dark)}echo`);
+  expect(after).not.toContain(`${keyword(light)}echo`);
+  setupLightTheme();
+});
+
 test("extension registration is strictly display-only and restores hidden thinking label on shutdown", () => {
   const events = new Map<string, Function>();
   let markdownOpts: unknown;
