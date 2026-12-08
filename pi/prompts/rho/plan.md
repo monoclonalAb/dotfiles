@@ -30,5 +30,6 @@ or feature checklist. Adapted from pstack's Multi-phase plan playbook.
 5. Get the second opinion on the plan (rho step 6). Ask for missing steps, wrong
    order, PRs too big to prove, and done checks that cannot fail.
 6. Stop and hand over: the plan path, the PR list with its order, and what is
-   still unproven. On my go, run each PR through `/rho`, in parallel worktrees
-   where the plan allows.
+   still unproven. On my go, when three or more PRs can run at once, follow
+   `~/.pi/agent/prompts/rho/fanout.md`; otherwise run each PR through `/rho`
+   in order.

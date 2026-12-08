@@ -213,6 +213,9 @@ without the interactive interface.
       Where the project has no way to run what the task changed, `/rho` adds
       one to the project by reading `rho-verify.md`: a command beside the
       existing ones, a safe mode in the code and a line in the project's guide.
+- [x] Fan-out checklist (owner, 2026-12-08): `pi/prompts/rho/fanout.md`,
+      named in `rho.md` and in `plan.md`'s hand-over step. Not yet used on a
+      real run.
 - [ ] Step 2 onward. The review found `/rho` in 17 of 234 sessions, one active
       project whose guide names no way to prove a change, and merged PRs a day
       unchanged from the baseline.
@@ -290,8 +293,22 @@ without the interactive interface.
   always-true rule is checked on every real case first.
 - **Left out from pstack** (owner): "explain the number" and "attack the
   premise", as well as model panels, the 23 playbooks (three later ported, see
-  above), orchestration, PR-stack babysitting, formal verification and
-  pstack's writing rules.
+  above), orchestration (later replaced by fan-out, below), PR-stack
+  babysitting, formal verification and pstack's writing rules.
+- **Fan-out checklist, not pstack's orchestration or a swarm** (owner,
+  2026-12-08). A review of the two weeks to 8 Dec found the owner had already
+  fanned out by hand twice: four briefed dotfiles worktrees on 25 Nov, and a
+  work project split into 14 worktrees on 2 to 3 Dec, with a shared-contract
+  PR and 17 notes between conversations. In the project's main conversation the
+  owner asked for the status seven times, and each answer rebuilt it from GitHub
+  (about 90 `gh pr` calls). PR audits were also started in batches of 3 to 6.
+  The checklist keeps those workers as full `/rho` conversations in Herdr
+  Spaces, because the owner corrected their direction several times. It drops
+  the cheap silent workers of the swarm pattern, and adds Ryan Vogel's split
+  (main conversation versus orchestrator): workers ring the coordinator only
+  on needs-you, ready, merged or blocked, and the coordinator brings the owner
+  only what needs them. Status lives in files, because `bin/pi` drops the key
+  that wakes a parked conversation, so a note sent to one is lost.
 - **Merge rule = own GitHub repositories under `~/Desktop/projects/personal/`**
   (owner chose the personal folder). The script also requires the GitHub owner
   to be the owner's account, because that folder also holds an organisation's
@@ -392,6 +409,27 @@ All on 2026-11-03, from `~/dotfiles` unless noted.
 - Not run: `/rho` adding a real proof command to a real project.
 - Not run: a real `/rho` review or code task with the new text, so the ledger
   file has not been written by a real task yet.
+
+2026-12-08, fan-out checklist:
+
+- `git diff --check` passed. `bin/dotfiles-link check` listed the two new
+  links (`~/.pi/agent/prompts/rho/fanout.md` and
+  `~/.omp/agent/prompts/rho/fanout.md`) and two for an unrelated untracked
+  extension, so `apply` was not run. The two links were made by hand, and the
+  next check showed them in place with only the unrelated ones left.
+- Live: `hc send` to a throwaway terminal delivered the line; to a missing
+  terminal it exited 3 (`not_found`). `herdr-app do space.new … --argv
+  '["pi"]' --task "/rho …"` is how the 3 Dec fan-out started its workers.
+- Routing dry run with the other model family (read-only, the expanded
+  `rho.md`, "audit these PRs" with four made-up links): it chose fan-out with
+  the review checklist in each worker, read `fanout.md` through the link and
+  quoted its first line. No commands ran.
+- Three read-only review rounds with the other model family found 10, 6 and 5
+  points. One was dropped (dependent pieces already wait, through `run.md`);
+  the rest were fixed. No round read round 3's fixes: the resend wording after
+  a dialog, `--match-head-commit`, merge order, the inbox read each turn and
+  notes to workers not yet started.
+- Not run: a real fan-out (it starts Spaces and Pi conversations).
 
 ## Risks and recovery
 

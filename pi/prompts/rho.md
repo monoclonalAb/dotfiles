@@ -182,6 +182,8 @@ the checklists above. The other steps of Every task still apply.
 - Refactor or cleanup with behaviour unchanged: `~/.pi/agent/prompts/rho/refactor.md`
 - Speed, memory, cost or another measured number: `~/.pi/agent/prompts/rho/perf.md`
 - Work needing several PRs, or a plan before code: `~/.pi/agent/prompts/rho/plan.md`
+- Pieces to run at once in their own Herdr Spaces, each ending as a PR or audit
+  (an approved plan, or "audit these PRs"): `~/.pi/agent/prompts/rho/fanout.md`
 
 ## I'm away
 

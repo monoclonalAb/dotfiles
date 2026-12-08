@@ -208,7 +208,7 @@ workflow modelled on the habits behind Lauren Tan's pstack results. The agent
 restates the goal, writes a done check that can fail, follows a short checklist
 (question, bug or feature, PR review or audit, AI decision change; or, read from
 [`pi/prompts/rho/`](../pi/prompts/rho/), refactor, speed or a measured number,
-and multi-PR plan), proves the result on real data,
+multi-PR plan, and fan-out), proves the result on real data,
 gets a second opinion from the other model family, and ships a small PR through
 the `pr` skill. It merges its own PR without asking only where
 [`rho-may-merge`](../bin/rho-may-merge) says yes (your own GitHub repositories
@@ -222,6 +222,18 @@ proved and reviewed, so past work can be audited without rereading sessions. `/r
 rules against committing, pushing or merging. It also covers overnight runs
 ("I'm away") and pausing through the [`agent-handoff`](../pi/skills/agent-handoff/SKILL.md)
 skill.
+
+Fan-out ([`pi/prompts/rho/fanout.md`](../pi/prompts/rho/fanout.md)) is for
+work that splits into three or more pieces that can run at once, such as an
+approved multi-PR plan or a batch of PR audits. The conversation you started
+becomes the coordinator. It writes a brief per piece and starts each as a `/rho`
+conversation in its own Herdr Space (`herdr-app do space.new … --task`). Each
+worker keeps a status file under `~/.local/share/rho/fanout/<run>/` (outside
+this repository) and rings the coordinator with `hc send` only when it needs
+you, is ready, merged or blocked. The coordinator relays what doesn't need you,
+writing to a worker's inbox file before ringing it, and answers "status" from
+those files, with what needs you first. The files are the record because a note
+sent to a parked conversation is lost (the key that wakes it is dropped).
 
 `/rho` proves each change the way the project itself says to: its guide, its
 check command and its saved cases. When a project has no way to run what a task
