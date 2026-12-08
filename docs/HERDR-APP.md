@@ -658,9 +658,9 @@ A theme picked in the app's own theme menu wins over this until reset.
 The window is frosted glass instead. `window_blur` in
 [`layouts/eric.json`](../herdr-app/layouts/eric.json) blurs the desktop behind it,
 and each Catppuccin theme file gives three colours some transparency: `canvas`
-(behind everything, `73` = 45%), `chrome` (the tab bar and sidebar, `74` = 45%)
-and `background` (the panes, `8b` = 55%). They stack, so panes end up about 75%
-solid, the tab bar 70%, the sidebar 84% and the gaps 45%. A terminal cell can't be
+(behind everything, `3d` = 24%), `chrome` (the tab bar and sidebar, `4e` = 31%)
+and `background` (the panes, `5e` = 37%). They stack, so panes end up about 52%
+solid, the tab bar 47%, the sidebar 63% and the gaps 24%. A terminal cell can't be
 partly see-through, so boxes that programs paint stay solid, such as Pi's tool
 panels and your own messages. How strongly the desktop is
 blurred is macOS's choice; Herdr 0.1.16 only has blur on or off, and off makes the

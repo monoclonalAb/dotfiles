@@ -22,8 +22,8 @@
     "#a5adcb"
   ],
   "colors": {
-    "canvas": "#18192673",
-    "chrome": "#1e203074",
+    "canvas": "#1819263d",
+    "chrome": "#1e20304e",
     "border": "#363a4f",
     "input": "#494d64",
     "selected": "#363a4f",
@@ -35,6 +35,6 @@
     "blocked": "#ed8796",
     "done": "#f5a97f",
     "idle": "#6e738d",
-    "background": "#24273a8b"
+    "background": "#24273a5e"
   }
 }
