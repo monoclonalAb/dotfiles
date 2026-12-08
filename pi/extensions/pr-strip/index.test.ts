@@ -29,11 +29,13 @@ const {
   extractPrRefs,
   formatPrStrip,
   isDue,
+  isGhPrCreateCommand,
   makePrRef,
   parseGhPrStatus,
   parsePrRef,
   reconstructTracked,
   registerPrStrip,
+  shouldRecheckBranch,
 } = await import("./index.ts");
 
 const tagTheme: StripTheme = {
@@ -75,48 +77,58 @@ describe("parsePrRef", () => {
   });
 });
 
+describe("command matchers", () => {
+  test("detects gh pr create and branch/PR triggers", () => {
+    expect(isGhPrCreateCommand("gh pr create --draft --title foo")).toBe(true);
+    expect(isGhPrCreateCommand("gh pr view 123")).toBe(false);
+    expect(shouldRecheckBranch("git switch -c feat-2")).toBe(true);
+    expect(shouldRecheckBranch("git push -u origin HEAD")).toBe(true);
+    expect(shouldRecheckBranch("gh pr ready")).toBe(true);
+    expect(shouldRecheckBranch("cat README.md")).toBe(false);
+  });
+});
+
 describe("extractPrRefs", () => {
   test("extracts and deduplicates PR URLs from strings and text blocks only", () => {
     const refs = extractPrRefs([
       { type: "thinking", text: "https://github.com/acme/web/pull/999" },
       {
         type: "text",
-        text: "Review (https://github.com/Acme/Web/pull/412) and https://github.com/acme/web/pull/415/files.",
+        text: "Created https://github.com/Acme/Web/pull/412\n",
       },
       {
         type: "text",
         text: "Duplicate: https://github.com/acme/web/pull/412#issuecomment-1",
       },
     ]);
-    expect(refs.map((r) => r.key)).toEqual(["acme/web#412", "acme/web#415"]);
+    expect(refs.map((r) => r.key)).toEqual(["acme/web#412"]);
   });
 });
 
 describe("reconstructTracked", () => {
-  test("replays messages and custom add/remove/clear entries chronologically", () => {
+  test("ignores arbitrary chat messages and only replays pr-strip custom entries", () => {
     const entries: SessionEntryLike[] = [
-      { type: "message", message: { role: "user", content: "Check https://github.com/acme/web/pull/10" } },
-      { type: "message", message: { role: "assistant", content: "Also https://github.com/acme/web/pull/11" } },
-      { type: "custom", customType: ENTRY_TYPE, data: { action: "remove", key: "acme/web#10" } },
-      // Later re-mention stays dismissed
-      { type: "message", message: { role: "toolResult", content: "https://github.com/acme/web/pull/10" } },
-      // Explicit add un-dismisses
+      // Chat messages mentioning unrelated PRs must be ignored
+      { type: "message", data: { content: "https://github.com/other/repo/pull/999" } },
       { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/10" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/11" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "remove", key: "acme/web#10" } },
     ];
     const { refs, dismissed } = reconstructTracked(entries);
-    expect(refs.map((r) => r.number)).toEqual([11, 10]);
-    expect(dismissed.size).toBe(0);
+    expect(refs.map((r) => r.number)).toEqual([11]);
+    expect([...dismissed]).toEqual(["acme/web#10"]);
   });
 
-  test("clear dismisses all tracked PRs", () => {
+  test("clear dismisses all tracked PRs and later add un-dismisses", () => {
     const entries: SessionEntryLike[] = [
-      { type: "message", message: { role: "user", content: "https://github.com/acme/web/pull/1 https://github.com/acme/web/pull/2" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/1" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/2" } },
       { type: "custom", customType: ENTRY_TYPE, data: { action: "clear", keys: ["acme/web#1", "acme/web#2"] } },
-      { type: "message", message: { role: "user", content: "https://github.com/acme/web/pull/3" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/1" } },
     ];
     const { refs, dismissed } = reconstructTracked(entries);
-    expect(refs.map((r) => r.number)).toEqual([3]);
-    expect([...dismissed].sort()).toEqual(["acme/web#1", "acme/web#2"]);
+    expect(refs.map((r) => r.number)).toEqual([1]);
+    expect([...dismissed]).toEqual(["acme/web#2"]);
   });
 });
 
@@ -235,24 +247,20 @@ describe("formatPrStrip", () => {
     ];
 
     const line = formatPrStrip(records, 500, tagTheme, { hyperlinks: true });
-    // Distinct number colours from PR_NUMBER_COLORS
     expect(line).toContain(`<${PR_NUMBER_COLORS[0]}>#412</${PR_NUMBER_COLORS[0]}>`);
     expect(line).toContain(`<${PR_NUMBER_COLORS[1]}>#415</${PR_NUMBER_COLORS[1]}>`);
     expect(line).toContain(`<${PR_NUMBER_COLORS[2]}>#408</${PR_NUMBER_COLORS[2]}>`);
     expect(line).toContain(`<${PR_NUMBER_COLORS[3]}>#401</${PR_NUMBER_COLORS[3]}>`);
 
-    // OSC 8 hyperlinks on each PR number
     expect(line).toContain("\x1b]8;;https://github.com/acme/web/pull/412\x1b\\");
     expect(line).toContain("\x1b]8;;https://github.com/acme/web/pull/415\x1b\\");
     expect(line).toContain("\x1b]8;;https://github.com/acme/web/pull/408\x1b\\");
 
-    // Distinct state colours
     expect(line).toContain("<success>open</success>");
     expect(line).toContain("<muted>draft</muted>");
     expect(line).toContain("<accent>merged</accent>");
     expect(line).toContain("<error>closed</error>");
 
-    // Hyperlinks can be disabled
     const noLinks = formatPrStrip(records, 140, plainTheme, { hyperlinks: false });
     expect(noLinks).not.toContain("\x1b]8;;");
     expect(noLinks).toBe(" PRs  #412 open ✓ approved · #415 draft ◔ · #408 merged · #401 closed");
@@ -282,12 +290,10 @@ describe("formatPrStrip", () => {
         fetching: false,
       },
     ];
-    // Full is 57 chars; at width 45 it should compact to ★ / !
     const compact = formatPrStrip(records, 45, plainTheme, { hyperlinks: false });
     expect(compact).toBe(" PRs  #412 open ✓ ★ · #415 open ✗ !");
     expect(visibleWidth(compact)).toBeLessThanOrEqual(45);
 
-    // At width 24 it truncates without overflowing
     const tight = formatPrStrip(records, 24, plainTheme, { hyperlinks: false });
     expect(visibleWidth(tight)).toBeLessThanOrEqual(24);
     expect(stripVTControlCharacters(tight).endsWith("…")).toBe(true);
@@ -302,7 +308,6 @@ describe("registerPrStrip lifecycle", () => {
     const notifications: Array<{ text: string; level?: string }> = [];
     let widgetFactory: ((tui: unknown, theme: StripTheme) => { render: (w: number) => string[] }) | undefined;
     let widgetPlacement: string | undefined;
-    let renderCount = 0;
 
     const pi = {
       on(event: string, fn: (...args: unknown[]) => unknown) {
@@ -317,10 +322,10 @@ describe("registerPrStrip lifecycle", () => {
       exec,
     };
 
-    const tui = { requestRender: () => { renderCount++; } };
+    const tui = { requestRender: () => {} };
     const ctx = {
       mode: "tui",
-      cwd: "/tmp/repo",
+      cwd: "/tmp/worktree",
       sessionManager: { getBranch: () => branch },
       ui: {
         setWidget(
@@ -346,65 +351,89 @@ describe("registerPrStrip lifecycle", () => {
     });
 
     const renderLine = (width = 120) => widgetFactory?.(tui, plainTheme).render(width)[0];
-    return { handlers, commands, appended, notifications, ctx, renderLine, getPlacement: () => widgetPlacement, getRenderCount: () => renderCount };
+    return { handlers, commands, appended, notifications, ctx, renderLine, getPlacement: () => widgetPlacement };
   }
 
-  test("ignores non-tui sessions", () => {
+  test("ignores non-tui sessions and stays empty on main branch", async () => {
     const calls: string[][] = [];
-    const h = createHarness(async (_cmd, args) => {
-      calls.push(args);
+    const h = createHarness(async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (cmd === "git") return { code: 0, stdout: "main\n", stderr: "" };
       return { code: 0, stdout: "{}", stderr: "" };
     });
+
     h.handlers.get("session_start")?.({}, { ...h.ctx, mode: "print" });
-    expect(h.renderLine()).toBeUndefined();
     expect(calls).toHaveLength(0);
+
+    h.handlers.get("session_start")?.({}, h.ctx);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.renderLine()).toBeUndefined();
+    expect(calls).toEqual([["git", "branch", "--show-current"]]);
+    h.handlers.get("session_shutdown")?.();
   });
 
-  test("auto-detects PRs from messages, fetches status, and supports /pr commands", async () => {
-    const h = createHarness(async (_cmd, args) => {
-      if (args.includes("https://github.com/acme/web/pull/412")) {
+  test("tracks worktree branch PR and gh pr create, ignores unrelated bash/read output", async () => {
+    let currentBranch = "feat-part-1";
+    const h = createHarness(async (cmd, args) => {
+      if (cmd === "git") return { code: 0, stdout: `${currentBranch}\n`, stderr: "" };
+      const is412 = args.includes("https://github.com/acme/web/pull/412");
+      const is415 = args.includes("https://github.com/acme/web/pull/415");
+      if (is415 || (!is412 && currentBranch === "feat-part-2")) {
         return {
           code: 0,
-          stdout: JSON.stringify({ state: "OPEN", isDraft: false, reviewDecision: "APPROVED", statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }),
+          stdout: JSON.stringify({
+            state: "OPEN",
+            isDraft: true,
+            url: "https://github.com/acme/web/pull/415",
+          }),
           stderr: "",
         };
       }
       return {
         code: 0,
-        stdout: JSON.stringify({ state: "MERGED", isDraft: false }),
+        stdout: JSON.stringify({
+          state: "OPEN",
+          isDraft: false,
+          reviewDecision: "APPROVED",
+          url: "https://github.com/acme/web/pull/412",
+          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        }),
         stderr: "",
       };
     });
 
     h.handlers.get("session_start")?.({}, h.ctx);
-    expect(h.renderLine()).toBeUndefined();
-
-    // Message mentioning a PR URL returns undefined (context-neutral) and mounts widget aboveEditor
-    const ret = h.handlers.get("message_end")?.(
-      { message: { role: "user", content: "Please review https://github.com/acme/web/pull/412" } },
-      h.ctx,
-    );
-    expect(ret).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 10));
     expect(h.getPlacement()).toBe("aboveEditor");
-    await Promise.resolve();
-    await Promise.resolve();
     expect(h.renderLine()).toBe(" PRs  #412 open ✓ approved");
 
-    // /pr add shorthand
-    await h.commands.get("pr")!.handler("add #408", h.ctx);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(h.renderLine()).toBe(" PRs  #412 open ✓ approved · #408 merged");
-    expect(h.appended.at(-1)).toEqual({
-      type: ENTRY_TYPE,
-      data: { action: "add", url: "https://github.com/acme/web/pull/408" },
-    });
+    // Unrelated bash output mentioning another PR must be ignored
+    h.handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash", args: { command: "cat notes.md" } }, h.ctx);
+    h.handlers.get("tool_execution_end")?.({
+      toolCallId: "t1",
+      toolName: "bash",
+      isError: false,
+      result: { content: [{ type: "text", text: "https://github.com/other/de/pull/999" }] },
+    }, h.ctx);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.renderLine()).toBe(" PRs  #412 open ✓ approved");
 
-    // /pr remove
+    // gh pr create on a second stacked branch adds #415 alongside #412
+    currentBranch = "feat-part-2";
+    h.handlers.get("tool_execution_start")?.({ toolCallId: "t2", toolName: "bash", args: { command: "gh pr create --draft" } }, h.ctx);
+    h.handlers.get("tool_execution_end")?.({
+      toolCallId: "t2",
+      toolName: "bash",
+      isError: false,
+      result: { content: [{ type: "text", text: "https://github.com/acme/web/pull/415\n" }] },
+    }, h.ctx);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.renderLine()).toBe(" PRs  #412 open ✓ approved · #415 draft");
+
+    // /pr remove and /pr clear
     await h.commands.get("pr")!.handler("remove 412", h.ctx);
-    expect(h.renderLine()).toBe(" PRs  #408 merged");
-
-    // /pr clear removes the widget completely
+    expect(h.renderLine()).toBe(" PRs  #415 draft");
     await h.commands.get("pr")!.handler("clear", h.ctx);
     expect(h.renderLine()).toBeUndefined();
 

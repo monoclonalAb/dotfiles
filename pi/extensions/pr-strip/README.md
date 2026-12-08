@@ -9,7 +9,7 @@ Display-only Pi extension that pins a single line above the input box (`aboveEdi
 - **Clickable PR numbers:** Each `#number` is an OSC 8 terminal hyperlink to the pull request on GitHub (when the terminal supports hyperlinks) and cycles through distinct theme colours so multiple PRs stand apart at a glance.
 - **Per-state colours:** `open` (green), `draft` (muted), `merged` (accent/violet), `closed` (red), plus CI checks (`✓` / `✗` / `◔`) and review decisions (`approved` / `changes`, compacted to `★` / `!` on narrow terminals).
 - **Multi-repo safe:** When a conversation tracks PRs across more than one repository, each number is prefixed with its repo name (`repo#123`).
-- **Auto-detection & persistence:** Picks up GitHub PR URLs from user messages, assistant replies, and tool results (such as `gh pr create`), and restores them on `/resume` or `/reload` from the session branch. Takes zero lines when no PRs are tracked.
+- **Auto-detection & persistence:** Tracks only PRs developed in this worktree—PRs created with `gh pr create` in bash, the PR for the worktree's checked-out feature branch (so stacked branches in one worktree accumulate cleanly), and anything added with `/pr add`. Never scrapes arbitrary PR URLs from chat messages or file reads. Takes zero lines when no PRs are tracked.
 - **Polling:** Runs `gh pr view` in the background in interactive TUI sessions only (every 60s for open/draft PRs, every 15 minutes for merged/closed PRs). Nothing is added to or rewritten in model context.
 
 ## Commands

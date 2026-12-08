@@ -1,17 +1,23 @@
 // Per-conversation pull request status strip above Pi's input box.
 //
-// Tracks GitHub pull request URLs seen in the current conversation (user
-// messages, assistant replies, and tool results such as `gh pr create`), polls
-// `gh pr view` in the background, and renders a single pinned line in Pi's
-// `aboveEditor` widget slot:
+// Tracks ONLY pull requests developed in this worktree/conversation:
+//   1. Pull requests created via `gh pr create` in Pi's bash tool.
+//   2. The pull request for the worktree's checked-out feature branch (so
+//      switching branches or opening stacked PRs in the same worktree keeps
+//      every PR you worked on in the strip).
+//   3. Any PR manually pinned with `/pr add`.
+//
+// It never scrapes arbitrary GitHub URLs from chat messages, docs, or file
+// reads. Polls `gh pr view` in the background and renders a single pinned line
+// in Pi's `aboveEditor` widget slot:
 //
 //   PRs  #412 open ✓ approved · #415 draft ◔ · #408 merged
 //
 // Each PR number is a clickable OSC 8 terminal hyperlink (when the terminal
 // supports hyperlinks) in its own distinct colour, and each state has its own
 // semantic colour. Display-only: nothing is added to or rewritten in model
-// context. Manual /pr add, remove, refresh and clear overrides are stored as
-// non-model-visible custom session entries so they survive /resume and /reload.
+// context. Tracked PRs and removals are stored as non-model-visible custom
+// session entries so they survive /resume and /reload.
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink, truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
@@ -27,6 +33,9 @@ export const MAX_PER_TICK = 3;
 const PR_URL_RE = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#][^\s<>"')\]`}]*)?/gi;
 const SHORTHAND_RE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
 const BARE_NUMBER_RE = /^#?(\d+)$/;
+const GH_PR_CREATE_RE = /\bgh\s+pr\s+create\b/;
+const BRANCH_CHECK_TRIGGER_RE = /\b(?:git\s+(?:checkout|switch|push)\b|gh\s+pr\s+(?:create|ready|edit|merge|close|reopen)\b)/;
+const DEFAULT_BRANCHES = new Set(["main", "master"]);
 const GH_FIELDS = "number,title,state,isDraft,reviewDecision,statusCheckRollup,url";
 
 // Distinct, theme-adaptive foreground tokens for individual PR numbers so
@@ -81,7 +90,6 @@ export interface SessionEntryLike {
   type: string;
   customType?: string;
   data?: unknown;
-  message?: { role?: string; content?: unknown };
 }
 
 export type ExecRunner = (
@@ -137,6 +145,14 @@ export function parsePrRef(
   return undefined;
 }
 
+export function isGhPrCreateCommand(command: unknown): boolean {
+  return typeof command === "string" && GH_PR_CREATE_RE.test(command);
+}
+
+export function shouldRecheckBranch(command: unknown): boolean {
+  return typeof command === "string" && BRANCH_CHECK_TRIGGER_RE.test(command);
+}
+
 function collectText(content: unknown): string[] {
   if (typeof content === "string") return [content];
   if (!Array.isArray(content)) return [];
@@ -150,7 +166,7 @@ function collectText(content: unknown): string[] {
   return out;
 }
 
-/** Extract deduplicated GitHub PR references from message content in appearance order. */
+/** Extract deduplicated GitHub PR URLs from tool output (e.g. `gh pr create`). */
 export function extractPrRefs(content: unknown): PrRef[] {
   const refs: PrRef[] = [];
   const seen = new Set<string>();
@@ -170,7 +186,7 @@ export function extractPrRefs(content: unknown): PrRef[] {
   return refs;
 }
 
-/** Reconstruct tracked PRs and dismissed keys from the active session branch. */
+/** Reconstruct tracked PRs and dismissed keys from `pr-strip` session entries only. */
 export function reconstructTracked(entries: readonly SessionEntryLike[]): {
   refs: PrRef[];
   dismissed: Set<string>;
@@ -179,9 +195,9 @@ export function reconstructTracked(entries: readonly SessionEntryLike[]): {
   const byKey = new Map<string, PrRef>();
   const dismissed = new Set<string>();
 
-  const addRef = (ref: PrRef, force = false) => {
-    if (force) dismissed.delete(ref.key);
-    if (dismissed.has(ref.key) || byKey.has(ref.key)) return;
+  const addRef = (ref: PrRef) => {
+    dismissed.delete(ref.key);
+    if (byKey.has(ref.key)) return;
     byKey.set(ref.key, ref);
     refs.push(ref);
   };
@@ -194,17 +210,13 @@ export function reconstructTracked(entries: readonly SessionEntryLike[]): {
   };
 
   for (const entry of entries) {
-    if (entry.type === "message" && entry.message) {
-      for (const ref of extractPrRefs(entry.message.content)) addRef(ref, false);
-      continue;
-    }
     if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE || !entry.data || typeof entry.data !== "object") {
       continue;
     }
     const data = entry.data as Partial<PrStripEntryData>;
     if (data.action === "add" && typeof data.url === "string") {
       const ref = parsePrRef(data.url);
-      if (ref) addRef(ref, true);
+      if (ref) addRef(ref);
     } else if (data.action === "remove" && typeof data.key === "string") {
       removeKey(data.key.toLowerCase());
     } else if (data.action === "clear") {
@@ -406,6 +418,11 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
   let records: PrRecord[] = [];
   let dismissed = new Set<string>();
   const statusCache = new Map<string, { status?: PrStatus; error?: string; fetchedAt: number }>();
+  const pendingPrCreates = new Set<string>();
+  const pendingBranchTriggers = new Set<string>();
+  let branchCheckBusy = false;
+  let lastCheckedBranch = "";
+  let lastBranchCheckAt = 0;
 
   function renderWidget(ctx: ExtensionContext | undefined = currentCtx) {
     if (!active || !ctx) return;
@@ -438,20 +455,40 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     }
   }
 
-  function addRefs(refs: readonly PrRef[], force = false): boolean {
+  function addRefs(
+    refs: readonly PrRef[],
+    { force = false, persist = false, initialStatus }: { force?: boolean; persist?: boolean; initialStatus?: PrStatus } = {},
+  ): boolean {
     let changed = false;
     for (const ref of refs) {
       if (force) dismissed.delete(ref.key);
       if (dismissed.has(ref.key)) continue;
-      if (records.some((r) => r.ref.key === ref.key)) continue;
+      const existing = records.find((r) => r.ref.key === ref.key);
+      if (existing) {
+        if (initialStatus) {
+          const fetchedAt = now();
+          existing.status = initialStatus;
+          existing.error = undefined;
+          existing.fetchedAt = fetchedAt;
+          statusCache.set(ref.key, { status: initialStatus, error: undefined, fetchedAt });
+          changed = true;
+        }
+        continue;
+      }
       const cached = statusCache.get(ref.key);
+      const status = initialStatus ?? cached?.status;
+      const fetchedAt = initialStatus ? now() : (cached?.fetchedAt ?? 0);
+      if (initialStatus) statusCache.set(ref.key, { status: initialStatus, error: undefined, fetchedAt });
       records.push({
         ref,
-        status: cached?.status,
-        error: cached?.error,
-        fetchedAt: cached?.fetchedAt ?? 0,
+        status,
+        error: initialStatus ? undefined : cached?.error,
+        fetchedAt,
         fetching: false,
       });
+      if (persist) {
+        pi.appendEntry(ENTRY_TYPE, { action: "add", url: ref.url } satisfies PrStripEntryData);
+      }
       changed = true;
     }
     return changed;
@@ -502,9 +539,43 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     for (const record of due) void refreshRecord(record, version);
   }
 
+  async function checkWorktreeBranchPr(force = false) {
+    if (!active || !cwd || branchCheckBusy) return;
+    const version = generation;
+    branchCheckBusy = true;
+    try {
+      const branchRes = await exec("git", ["branch", "--show-current"], { cwd, timeout: 3000 });
+      if (!active || version !== generation || branchRes.code !== 0) return;
+      const branch = branchRes.stdout.trim();
+      if (!branch || DEFAULT_BRANCHES.has(branch)) {
+        lastCheckedBranch = branch;
+        return;
+      }
+      const t = now();
+      if (!force && branch === lastCheckedBranch && t - lastBranchCheckAt < ACTIVE_TTL_MS) return;
+      lastCheckedBranch = branch;
+      lastBranchCheckAt = t;
+
+      const prRes = await exec("gh", ["pr", "view", "--json", GH_FIELDS], { cwd, timeout: GH_TIMEOUT_MS });
+      if (!active || version !== generation || prRes.code !== 0) return;
+      const parsed = parseGhPrStatus(prRes.stdout);
+      const ref = parsed?.url ? parsePrRef(parsed.url) : undefined;
+      if (!parsed || !ref) return;
+      if (addRefs([ref], { persist: true, initialStatus: parsed })) {
+        renderWidget();
+      }
+    } catch {
+      // Ignore git/gh errors when cwd is not a git repo or gh is offline.
+    } finally {
+      branchCheckBusy = false;
+    }
+  }
+
   function restoreFromBranch(ctx: ExtensionContext) {
     cwd = ctx.cwd;
     currentCtx = ctx;
+    lastCheckedBranch = "";
+    lastBranchCheckAt = 0;
     const branch = ctx.sessionManager.getBranch() as unknown as SessionEntryLike[];
     const state = reconstructTracked(branch);
     dismissed = state.dismissed;
@@ -520,6 +591,7 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     });
     renderWidget(ctx);
     refreshDue();
+    void checkWorktreeBranchPr(true);
   }
 
   async function resolveCurrentRepo(): Promise<{ owner: string; repo: string } | undefined> {
@@ -549,9 +621,14 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     generation++;
     mounted = false;
     tui = undefined;
+    pendingPrCreates.clear();
+    pendingBranchTriggers.clear();
     restoreFromBranch(ctx);
     clearInterval(timer);
-    timer = setInterval(() => refreshDue(), tickMs);
+    timer = setInterval(() => {
+      refreshDue();
+      void checkWorktreeBranchPr(false);
+    }, tickMs);
     timer.unref?.();
   });
 
@@ -561,14 +638,30 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     restoreFromBranch(ctx);
   });
 
-  pi.on("message_end", (event, ctx) => {
+  pi.on("tool_execution_start", (event) => {
+    if (!active || event.toolName !== "bash") return;
+    const command = (event.args as { command?: unknown } | undefined)?.command;
+    if (isGhPrCreateCommand(command)) pendingPrCreates.add(event.toolCallId);
+    if (shouldRecheckBranch(command)) pendingBranchTriggers.add(event.toolCallId);
+  });
+
+  pi.on("tool_execution_end", (event, ctx) => {
     if (!active) return;
+    const wasCreate = pendingPrCreates.delete(event.toolCallId);
+    const wasTrigger = pendingBranchTriggers.delete(event.toolCallId);
+    if (!wasCreate && !wasTrigger) return;
     currentCtx = ctx;
-    const found = extractPrRefs(event.message.content);
-    if (found.length === 0) return;
-    if (addRefs(found, false)) {
-      renderWidget(ctx);
-      refreshDue();
+
+    if (wasCreate && !event.isError) {
+      const content = (event.result as { content?: unknown } | undefined)?.content;
+      const found = extractPrRefs(content);
+      if (found.length > 0 && addRefs(found, { persist: true })) {
+        renderWidget(ctx);
+        refreshDue();
+      }
+    }
+    if (wasTrigger && !event.isError) {
+      void checkWorktreeBranchPr(true);
     }
   });
 
@@ -582,6 +675,9 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     currentCtx = undefined;
     records = [];
     dismissed = new Set();
+    pendingPrCreates.clear();
+    pendingBranchTriggers.clear();
+    branchCheckBusy = false;
   });
 
   pi.registerCommand("pr", {
@@ -614,8 +710,9 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       }
 
       if (sub === "refresh") {
+        void checkWorktreeBranchPr(true);
         if (records.length === 0) {
-          ctx.ui.notify("No PRs tracked to refresh.", "info");
+          ctx.ui.notify("Checking current branch for a PR…", "info");
           return;
         }
         refreshDue(true);
@@ -652,8 +749,8 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
           return;
         }
         const existed = records.some((r) => r.ref.key === ref.key);
-        addRefs([ref], true);
-        pi.appendEntry(ENTRY_TYPE, { action: "add", url: ref.url } satisfies PrStripEntryData);
+        addRefs([ref], { force: true, persist: !existed });
+        if (existed) pi.appendEntry(ENTRY_TYPE, { action: "add", url: ref.url } satisfies PrStripEntryData);
         renderWidget(ctx);
         refreshDue(true);
         ctx.ui.notify(existed ? `Refreshed #${ref.number}.` : `Tracking #${ref.number} (${ref.owner}/${ref.repo}).`, "info");
