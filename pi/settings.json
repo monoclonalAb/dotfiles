@@ -1,6 +1,6 @@
 {
   "lastChangelogVersion": "1.8.0",
-  "theme": "light",
+  "theme": "light/dark",
   "defaultProvider": "anthropic",
   "defaultModel": "claude-opus-5-5",
   "defaultThinkingLevel": "xhigh",

@@ -204,7 +204,9 @@
     "ctrl-a shift-g": "pane-keys.worktree:new",
     "ctrl-a ctrl-g": "pane-keys.worktree:remove",
 
-    "ctrl-a p": "layout.switch:review"
+    "ctrl-a p": "layout.switch:review",
+
+    "ctrl-shift-t": "theme-keys.cycle"
   },
   "layout:review": {
     "ctrl-a p": "layout.switch:eric"

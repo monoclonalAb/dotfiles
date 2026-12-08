@@ -164,6 +164,16 @@
               }
             },
             {
+              "id": "status-theme-keys",
+              "type": "block",
+              "size": {
+                "px": 0
+              },
+              "content": {
+                "mod": "theme-keys"
+              }
+            },
+            {
               "id": "status-pi-resume",
               "type": "block",
               "size": {

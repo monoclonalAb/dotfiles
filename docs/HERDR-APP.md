@@ -19,7 +19,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar and three columns, one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -270,6 +270,7 @@ change tabs or move worktrees.
 | `C-a b`, `Cmd+B` | Pin the sidebar in the right-hand panel; again: close the panel, back to the [drawer](#the-window) |
 | `C-a f` | Files in the right-hand panel; again: close the panel |
 | `C-a p` | [Review mode](#review-mode); there, `C-a p` again comes back here |
+| `Ctrl+Shift+T` | Next [Catppuccin flavour](THEME.md) for everything: latte, frappe, macchiato, mocha (`theme cycle`) |
 
 `C-a w`, `Cmd+P` and `C-a C-w` work in every layout. `C-a C-a` sends a literal `C-a`. Keys a mod handles reach it only while its block
 is on screen, which is why those mods sit in the status bar: no key hides it.
@@ -650,10 +651,14 @@ sessions keep running until you restart them.
 
 ## Theme
 
-`theme set <flavour>`, `theme cycle` and the Alacritty hotkeys also set `theme`
-and `appearance` in `~/.config/herdr-app/settings.json`, which the app applies at
-once. `theme status` shows the app's line. `theme`'s opacity does not apply here.
-A theme picked in the app's own theme menu wins over this until reset.
+`theme set <flavour>`, `theme cycle`, `Ctrl+Shift+T` and the Alacritty hotkeys
+also set `theme` and `appearance` in `~/.config/herdr-app/settings.json`, which
+the app applies at once. `theme status` shows the app's line. `theme`'s opacity
+does not apply here. The app's own theme menu keeps a light and a dark theme for
+the layout, which win over `settings.json`'s `theme`. So `theme` also sends a
+running window `app.theme`, which replaces the half matching the flavour. With
+the app closed, only `appearance` reaches it, and the flavour it shows can be
+stale until the next `theme cycle` or `theme set`.
 
 The window is frosted glass instead. `window_blur` in
 [`layouts/eric.json`](../herdr-app/layouts/eric.json) blurs the desktop behind it,

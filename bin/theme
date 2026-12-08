@@ -427,8 +427,18 @@ apply() {
   # settings.json edits live; a layout's own theme or a theme picked in the app's
   # picker still wins. Opacity has no equivalent: the app's see-through look is
   # fixed in those theme files (docs/HERDR-APP.md#theme).
-  local appearance=dark
+  #
+  # The picker keeps a light and a dark theme for the shown layout, and then only
+  # settings.json's `appearance` gets through. So a running window is also told
+  # `app.theme`, which replaces the half of the flavour's lightness: latte the
+  # light one, the others the dark one. Without a window, herdr-app fails at once
+  # and opens none.
+  local appearance=dark app_window=
   if [ "$FLAVOUR" = latte ]; then appearance=light; fi
+  if [ -d "$HERDR_APP_HOME" ] && command -v herdr-app >/dev/null 2>&1 &&
+    herdr-app do app.theme --name "catppuccin-$FLAVOUR" >/dev/null 2>&1; then
+    app_window=', window told'
+  fi
   if [ ! -d "$HERDR_APP_HOME" ]; then
     R_HERDR_APP='SKIPPED (no ~/.config/herdr-app; open the app once)'
   elif [ ! -r "$HERDR_APP_HOME/themes/catppuccin-$FLAVOUR.json" ]; then
@@ -441,7 +451,7 @@ apply() {
     jq --arg theme "catppuccin-$FLAVOUR" --arg appearance "$appearance" \
       '.theme = $theme | .appearance = $appearance' >"$HERDR_APP_SETTINGS.tmp" 2>/dev/null; then
     mv -f "$HERDR_APP_SETTINGS.tmp" "$HERDR_APP_SETTINGS"
-    R_HERDR_APP='settings written'
+    R_HERDR_APP="settings written$app_window"
   else
     rm -f "$HERDR_APP_SETTINGS.tmp"
     R_HERDR_APP='SKIPPED (settings.json is not valid JSON)'

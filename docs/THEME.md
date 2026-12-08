@@ -5,17 +5,23 @@ Catppuccin flavour and one terminal opacity. [`bin/theme`](../bin/theme) is the
 only writer of that choice. Flow and ownership:
 [`ARCHITECTURE.md`](ARCHITECTURE.md#2-shared-theme-orchestration).
 
-Pi does not follow it. Pi uses its own built-in theme, set with `/settings` and
-saved as `theme` in [`pi/settings.json`](../pi/settings.json).
+Pi does not take the flavour. It uses its own built-in `light` or `dark` theme,
+whichever matches the terminal's background (`"theme": "light/dark"` in
+[`pi/settings.json`](../pi/settings.json)), so latte gives Pi `light` and the
+other three give it `dark`. The Herdr app tells programs the background it shows
+and when it changes between light and dark. A Pi started before that setting
+needs `/reload`.
 
 ## Use it
 
-| Hotkey (in Alacritty) | Effect |
+| Hotkey | Effect |
 |---|---|
-| `Ctrl+Shift+T` | next flavour: latte, frappe, macchiato, mocha, then latte again |
-| `Ctrl+Shift+B` | next opacity: 1.0, 0.85, 0.6, then 1.0 again |
+| `Ctrl+Shift+T` (Alacritty, and the Herdr app's `eric` layout) | next flavour: latte, frappe, macchiato, mocha, then latte again |
+| `Ctrl+Shift+B` (Alacritty) | next opacity: 1.0, 0.85, 0.6, then 1.0 again |
 
 `Ctrl+Shift+B` is used because `Ctrl+Shift+O` is Alacritty's built-in URL-hint key.
+In the Herdr app, `Ctrl+Shift+T` runs `theme cycle` through the
+[`theme-keys`](../herdr-app/mods/theme-keys/main.js) mod.
 
 ```sh
 theme status                # what is set now; read-only
@@ -39,7 +45,9 @@ default, and Alacritty logs a harmless missing-import error to
    colours, then a config reload. The [Pi Tasks](../herdr/plugins/task-launcher/README.md)
    popup (`C-a t`) reads the same colours each time it opens.
 4. The [Herdr app](HERDR-APP.md#theme) gets `theme` (`catppuccin-<flavour>`) and
-   `appearance` in its `settings.json`, which it applies at once. Its theme files
+   `appearance` in its `settings.json`, which it applies at once. A running window
+   is also sent `app.theme`, so a light and dark pair picked in the app's own
+   theme menu follows too. Its theme files
    are [`herdr-app/themes/`](../herdr-app/themes/). Opacity does not apply there;
    the app's own see-through look is fixed in those files (see
    [Herdr app theme](HERDR-APP.md#theme)).

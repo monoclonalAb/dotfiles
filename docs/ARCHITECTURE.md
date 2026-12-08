@@ -124,7 +124,10 @@ vendored Alacritty palettes + tracked Herdr base config
 
 The Herdr app is a fifth consumer: `theme` sets `theme` and `appearance` in its
 app-owned `settings.json` (a real file, edited with `jq` and a rename) and the app
-applies it live; its palettes are the tracked `herdr-app/themes/` files.
+applies it live; a running window also gets `app.theme`, because a theme picked in
+the app's menu overrides `settings.json`. Its palettes are the tracked
+`herdr-app/themes/` files. In the app, `Ctrl+Shift+T` runs `theme cycle` through
+the `theme-keys` mod.
 
 Generated theme state belongs in `~/.local/state/theme/`. Herdr is the exception
 in location but not ownership: because it lacks an include mechanism,
@@ -135,8 +138,9 @@ Generated overlays use temporary files and rename so consumers do not observe
 partial configuration. Pushes to live applications are best-effort, while
 `theme status` provides the diagnostic path.
 
-Pi is not a consumer: it keeps its own built-in theme from `theme` in
-[`pi/settings.json`](../pi/settings.json).
+Pi is not a consumer: `theme` in [`pi/settings.json`](../pi/settings.json) is
+`light/dark`, so Pi picks its built-in light or dark theme from the background
+the terminal reports.
 
 ### 3. Herdr source and plugin customisation
 
