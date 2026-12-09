@@ -30,9 +30,11 @@ Also app-aware: [`bin/theme`](../bin/theme) (writes the flavour into the app's
 the [Pi Tasks launcher](../herdr/plugins/task-launcher/README.md#in-the-herdr-app)
 (`app-rpc.mjs`) and the
 [`herdr-task-summary`](../pi/extensions/herdr-task-summary/summary.ts) Pi
-extension (titles as `hc` labels). The
+extension (titles as `hc` labels), and the
+[`pr-strip`](../pi/extensions/pr-strip/README.md) one (a conversation's pull
+requests as the `pr-strip.prs` label). The
 [`herdr-app-resume`](../pi/extensions/herdr-app-resume/index.ts) Pi extension
-exists only for the app ([after a reboot](#after-a-reboot)). Both act only for an
+exists only for the app ([after a reboot](#after-a-reboot)). All three act only for an
 interactive Pi: a `pi -p` that an agent runs from its shell inherits the
 agent's `HC_TERMINAL_ID` but leaves that terminal's title and labels alone.
 
@@ -111,13 +113,29 @@ layout if a file breaks the window.
   computer, Personal and Work alike, in four sections: the ones that need you (`◆ Needs you`),
   then the ones finished unread (`● To review`), then the ones you saved for
   later with `C-a m` (`■ Saved`), then the ones running (`◐ Running`). Each
-  row shows its Space or repository/PR and how long it has been in that
-  state. Within a section the active environment's rows come first; the other
-  environment's follow, tagged with its name (`Personal`), as in the
+  row shows its Space or repository, the pull request (the conversation's
+  own, else its worktree's) and how long it has been in that state. Within a
+  section the active environment's rows come first; the other environment's
+  follow, tagged with its name (`Personal`), as in the
   [conversation picker](#conversation-picker). Click a row to jump there (into
   the other environment too), or a heading to fold that section. A
   section with no rows is left out; the band hides when all are idle. Below
   it is one tree: repository, then its worktree Spaces (branch icon), then the conversations in each Space.
+  A Pi conversation's row ends with the one pull request it is on, as the
+  [`pr-strip`](../pi/extensions/pr-strip/README.md) extension tracks them: its
+  state icon, its number and how many other open ones it has. Hover lists
+  them all.
+
+  1. 10:00: the conversation opens #50, then #56 stacked on it, and has #56's
+     branch checked out. Its row ends `#56 +1`.
+  2. 11:00: #50 merges. The row ends `#56`.
+  3. 12:00: #56 merges too. The row keeps `#56`, its icon now purple.
+
+  When no open one is checked out, the newest open one shows. A conversation
+  whose pull requests span repositories names the repository (`web#12`). The row leaves
+  the pull request out when it is the only one and the Space's row already
+  names it. A parked Pi keeps the last states it saw until it reopens.
+
   Each pane running Neovim has a row too, drawn differently: the green Neovim
   logo instead of a dot, and its name in the terminal font. Rows go tab by tab,
   so tab 2's conversations and Neovim panes sit together, in pane order. The

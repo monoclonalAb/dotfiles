@@ -11,6 +11,7 @@ Display-only Pi extension that pins a single line above the input box (`aboveEdi
 - **Multi-repo safe:** When a conversation tracks PRs across more than one repository, each number is prefixed with its repo name (`repo#123`).
 - **Auto-detection & persistence:** Tracks only PRs developed in this worktree—PRs created with `gh pr create` in bash, the PR for the worktree's checked-out feature branch (so stacked branches in one worktree accumulate cleanly), and anything added with `/pr add`. Never scrapes arbitrary PR URLs from chat messages or file reads. Takes zero lines when no PRs are tracked.
 - **Polling:** Runs `gh pr view` in the background in interactive TUI sessions only (every 60s for open/draft PRs, every 15 minutes for merged/closed PRs). Nothing is added to or rewritten in model context.
+- **Herdr app sidebar:** In the Herdr desktop app (`HC_TERMINAL_ID` set) it also labels its terminal with the tracked PRs, oldest first, as JSON under `pr-strip.prs` (`[{"repo":"acme/web","number":412,"state":"open","title":"…","current":true}]`; `current` marks the checked-out branch's PR, at most the newest 20). The sidebar shows one of them on the conversation's row ([HERDR-APP.md](../../../docs/HERDR-APP.md#the-window)). It writes only when the list or a state changes, and waits for `gh`'s first answers after a start. The label stays when Pi quits, so a parked Pi keeps its PR; a new conversation in the terminal replaces it. `hc get <t> | jq '.labels["pr-strip.prs"]'` shows it.
 
 ## Commands
 
