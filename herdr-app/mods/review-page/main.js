@@ -381,7 +381,9 @@ export default class ReviewPage extends View {
   // the box and moves its draft there (a line made a range).
   select(subject, cx, carry = false) {
     if (this.bound?.key === subjectKey(subject)) {
+      if (subjectKey(shared(SUBJECT)) !== this.bound.key) setShared(SUBJECT, subject);
       this.text.focus();
+      cx.notify();
       return;
     }
     if (carry && this.bound) {
@@ -450,10 +452,12 @@ export default class ReviewPage extends View {
       await before;
       try {
         const drafts = await saveDraft({ read: readTextFile, write: writeTextFile }, home(), link, snapshot, edit);
-        setShared(DRAFTS, { pr: link, snapshot, drafts });
+        // A later edit, already on screen, is still being saved.
+        if (this.saving === saving) setShared(DRAFTS, { pr: link, snapshot, drafts });
         this.saveError = null;
       } catch (e) {
         this.saveError = String(e?.message ?? e).split("\n")[0];
+        this.loadDrafts(link, snapshot, cx); // the file as it is, not as shown
       }
       done();
       if (this.saving === saving) this.saving = null;
