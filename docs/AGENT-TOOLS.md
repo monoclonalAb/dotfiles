@@ -439,6 +439,19 @@ The global servers:
   stored under `~/.config/gmail-mcp/`, outside this repository. Every send
   waits for a macOS confirmation dialog, which is why `gmail-send` has a
   240-second `timeout`.
+- **slack** is Slack's hosted MCP server (`https://mcp.slack.com/mcp`,
+  [docs](https://docs.slack.dev/ai/slack-mcp-server/)), with every scope it
+  offers, so it can also send messages, react, create channels, upload files and
+  edit canvases, lists and to-dos as you, with no confirmation step. Slack does not
+  register clients itself, so Pi signs in as the internal Slack app "Pi Slack
+  MCP" in the Everyday AI workspace (api.slack.com/apps), which has the Slack
+  MCP Server turned on under Agents. Its client ID is in `pi/mcp.json`; the
+  client secret stays in the login Keychain as `slack-mcp-client-secret` and is
+  read at connect time. The app's redirect URL must match `callbackUrl`
+  (`http://localhost:3118/callback`). `scope` must list only scopes the app has,
+  since asking for any it lacks fails the sign-in; it now matches the server's
+  advertised list. Sign in with `pi mcp login slack`; after changing scopes run
+  `pi mcp logout slack` first, because login skips a server already signed in.
 
 ## OMP
 
