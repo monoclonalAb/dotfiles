@@ -566,8 +566,8 @@ of the Space you work in. Example:
   puts back its shipped mods on every start. Only Remove differs: the copy in
   the status bar waits for the Space's terminals to stop, then runs
   `git worktree remove`. App updates to the dialog don't reach the copy.
-- Something that changed after the dialog opened, such as a new uncommitted
-  change, still keeps the dialog open: "Enter again removes it anyway".
+- Uncommitted changes, or unpushed submodule commits, that appear after the
+  dialog opened still keep it open: "Enter again removes it anyway".
 - Right-click on a Space, then Remove worktree, still opens the app's own
   dialog, which waits for the deletion.
 
