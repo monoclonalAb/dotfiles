@@ -231,20 +231,64 @@ function footerCwd(cwd: string, home = process.env.HOME || process.env.USERPROFI
   return inHome === "" ? "~" : `~${sep}${inHome}`;
 }
 
+type PathParts = { cwd: string; branch: string | null; sessionName?: string };
+
+function drawPath(folder: string, branch: string | null, sessionName: string | undefined, theme: UiTheme): string {
+  const dim = (text: string) => theme.fg("dim", text);
+  let line = theme.fg("syntaxVariable", folder);
+  if (branch) line += dim(" (") + theme.fg("success", branch) + dim(")");
+  if (sessionName) line += dim(" • ") + sessionName;
+  return line;
+}
+
 /**
  * Pi's folder line, `~/dotfiles (main) • name`, with the folder in teal and the branch in green.
  * Separators stay dim. Pi's own line is kept if it shows anything else.
  */
-export function colourPath(
-  native: string,
-  parts: { cwd: string; branch: string | null; sessionName?: string },
-  theme: UiTheme,
-): string {
-  const dim = (text: string) => theme.fg("dim", text);
-  let line = theme.fg("syntaxVariable", footerCwd(parts.cwd));
-  if (parts.branch) line += dim(" (") + theme.fg("success", parts.branch) + dim(")");
-  if (parts.sessionName) line += dim(" • ") + parts.sessionName;
+export function colourPath(native: string, parts: PathParts, theme: UiTheme): string {
+  const line = drawPath(footerCwd(parts.cwd), parts.branch, parts.sessionName, theme);
   return stripVTControlCharacters(line) === stripVTControlCharacters(native) ? line : native;
+}
+
+/** A cut folder name or branch keeps at least this many columns; below that the model moves down. */
+const MIN_CUT_NAME = 12;
+
+/** `text` in `width` characters, its middle replaced by `…`. */
+function cutMiddle(text: string, width: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= width) return text;
+  const head = Math.ceil((width - 1) / 2);
+  return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - (width - 1 - head)).join("");
+}
+
+/**
+ * `colourPath`'s line in at most `width` columns, shortened only as far as it must be, or undefined
+ * if it cannot fit. Parent folders shrink to their first letter one at a time from the left
+ * (`~/.herdr/worktrees/x` → `~/.h/w/x`); then the last folder and the branch lose their middles,
+ * sharing the room left. Pi's own line, shown when it differs from the expected one, is never cut.
+ */
+export function fitPath(native: string, parts: PathParts, theme: UiTheme, width: number): string | undefined {
+  const line = colourPath(native, parts, theme);
+  if (visibleWidth(line) <= width) return line;
+  const folders = footerCwd(parts.cwd).split(sep);
+  const draw = () => drawPath(folders.join(sep), parts.branch, parts.sessionName, theme);
+  if (line !== draw()) return undefined;
+  for (let i = 1; i < folders.length - 1; i++) {
+    folders[i] = /^\.*./u.exec(folders[i]!)?.[0] ?? "";
+    const shorter = draw();
+    if (visibleWidth(shorter) <= width) return shorter;
+  }
+  const last = folders.at(-1)!;
+  const branch = parts.branch ?? "";
+  const room = width - (visibleWidth(draw()) - visibleWidth(last) - visibleWidth(branch));
+  // The branch gets half the room, or more when the folder needs less.
+  const branchRoom = Math.min(visibleWidth(branch), Math.max(Math.floor(room / 2), room - visibleWidth(last)));
+  const folderRoom = room - branchRoom;
+  if (folderRoom < Math.min(visibleWidth(last), MIN_CUT_NAME)) return undefined;
+  if (branchRoom < Math.min(visibleWidth(branch), MIN_CUT_NAME)) return undefined;
+  folders[folders.length - 1] = cutMiddle(last, folderRoom);
+  const cut = drawPath(folders.join(sep), parts.branch && cutMiddle(parts.branch, branchRoom), parts.sessionName, theme);
+  return visibleWidth(cut) <= width ? cut : undefined;
 }
 
 /** Pi's usage line split into the usage figures on its left and the model on its right. */
@@ -519,11 +563,16 @@ export function layoutFooter(
   // Like Pi, drop the provider before anything else when the model does not fit.
   const withoutProvider = model.replace(/^\([^)]*\) /, "");
   const models = withoutProvider === model ? [model] : [model, withoutProvider];
+  const rights = models.map((text) => colourModel(text, theme, modelStatus)).filter((right) => right.length > 0);
+  // Shorten the folder only once even the model without its provider no longer fits beside it.
+  const narrowest = rights.at(-1);
+  const full = colourPath(pathLine, parts, theme);
+  const besideModel = narrowest && fitPath(pathLine, parts, theme, width - 2 - visibleWidth(narrowest));
   const ellipsis = theme.fg("dim", "...");
   return [
     ...footerRow(
-      colourPath(pathLine, parts, theme),
-      models.map((text) => colourModel(text, theme, modelStatus)),
+      besideModel || fitPath(pathLine, parts, theme, width) || full,
+      besideModel && besideModel !== full ? [narrowest!] : rights,
       width,
       ellipsis,
     ),
