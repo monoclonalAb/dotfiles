@@ -220,18 +220,30 @@ stop_idle_screen() {
 
 # `hc send` types a note as `<hc from="t7">…</hc>` and presses Enter about 0.2 s
 # later. Dropped like a key, the note would be lost and the Enter would reach an
-# empty editor, so read on, each chunk within a second of the last, through that
-# Enter, and keep the note for the reopened Pi to send. Anything that stops
-# before an Enter is dropped as before.
-read_note() {
+# empty editor, so read on, each chunk within a second of the last, until the
+# input ends with an Enter, and keep every note that ended with one (two workers
+# can ring at once) for the reopened Pi to send. The rest is dropped like a key.
+cr=$(printf '\r')
+read_notes() {
     stty min 0 time 10
     while [ "$(tail -c 1 "$PI_PARK_FILE.key" | od -An -tx1 | tr -d ' \n')" != 0d ]; do
         size=$(wc -c < "$PI_PARK_FILE.key")
         dd bs=1024 count=1 2>/dev/null >> "$PI_PARK_FILE.key"
-        [ "$(wc -c < "$PI_PARK_FILE.key")" -gt "$size" ] || return 0
+        [ "$(wc -c < "$PI_PARK_FILE.key")" -gt "$size" ] || break
     done
-    note=$(cat "$PI_PARK_FILE.key"; printf .)
-    note=${note%?.}
+    rest=$(cat "$PI_PARK_FILE.key"; printf .)
+    rest=${rest%.}
+    while :; do
+        case "$rest" in
+            *"$cr"*) ;;
+            *) break ;;
+        esac
+        note=${rest%%"$cr"*}
+        rest=${rest#*"$cr"}
+        case "$note" in
+            '<hc from='*) notes="$notes $(quote "$note")" ;;
+        esac
+    done
 }
 
 # Herdr keeps listing the terminal as an idle Pi. Focus, a click (on a pane that
@@ -269,13 +281,13 @@ wait_for_return() {
     stop_idle_screen
     exec 3<&- 4>&-
     case "$input" in
-        3c68632066726f6d3d*) read_note ;;
+        3c68632066726f6d3d*) read_notes ;;
     esac
     rm -f "$PI_PARK_FILE.key"
     printf '\033[?1006l\033[?1000l\033[?1004l'
     # The rest of the click (its release, or press and release after a focus-in)
     # must not reach Pi, where it could land on a link. A key ends the wait and is
-    # lost; a note goes to Pi as its first message.
+    # lost; notes go to Pi as its first messages.
     if only_mouse_or_focus "$input"; then
         stty min 0 time 3
         while :; do
@@ -304,9 +316,9 @@ while :; do
         exit "$status"
     fi
     session=$(cat "$PI_PARK_FILE")
-    note=
+    notes=
     [ -e "$PI_PARK_FILE.now" ] || wait_for_return
     eval "set -- $replay"
     set -- "$@" --session "$session"
-    [ -z "$note" ] || set -- "$@" -- "$note"
+    [ -z "$notes" ] || eval "set -- \"\$@\" -- $notes"
 done
