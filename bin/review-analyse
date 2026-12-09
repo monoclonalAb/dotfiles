@@ -28,12 +28,12 @@
       and the changed files whole when small, all bounded, in its prompt,
       and runs in an empty home of its own, with no GitHub login, for at most
       5 minutes. It reads each hunk's first 300 lines; past 600 hunks or
-      400 KB of them there is no tour. Prints the tour as JSON, `status`
-      "ready" with `overview` and `parts` (each hunk by file, where it starts
-      in `diff`'s lines and how many lines it has), or "fallback" with a
-      `reason` when the diff is too big or the reply doesn't put every hunk
-      in exactly one part. A ready tour is kept per snapshot under
-      ~/.cache/herdr-review/_tours/.
+      400,000 characters of them there is no tour. Prints the tour as JSON,
+      `status` "ready" with `overview` and `parts` (each hunk by file, where
+      it starts in `diff`'s lines and how many lines it has), or "fallback"
+      with a `reason` when the diff is too big or the reply doesn't put
+      every hunk in exactly one part. A ready tour is kept per snapshot
+      under ~/.cache/herdr-review/_tours/.
 
 Review mode's mods run it (herdr-app/mods/review-nav and review-page); its
 plan is docs/plans/active/2026-11-25-review-mode.md (steps 3 and 4). It reads
@@ -317,7 +317,7 @@ def hunks_of(repo_path, merge_base, head, files, env):
                     hunk["text"].append(line[:WIDTH])
                     size += len(hunk["text"][-1]) + 1
                     if size > DIFF_BUDGET:
-                        raise TooBig(f"over {DIFF_BUDGET // 1000} KB of diff to read")
+                        raise TooBig(f"over {DIFF_BUDGET:,} characters of diff to read")
         if not found:
             left_out.append({"path": entry["path"], "why": "no changed lines"})
     return hunks, left_out
@@ -338,7 +338,7 @@ def context_files(repo_path, head, files, env):
         result = subprocess.run(["git", "cat-file", "blob", f"{head}:{path}"], cwd=repo_path, env=env, capture_output=True)
         if result.returncode != 0 or b"\0" in result.stdout:
             continue
-        text = result.stdout.decode("utf-8", "replace").rstrip("\n")
+        text = result.stdout.decode("utf-8", "replace").removesuffix("\n")
         if len(text) > FILE_BUDGET or size + len(text) > FILES_BUDGET:
             continue
         shown.append((path, text))

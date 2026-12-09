@@ -704,8 +704,8 @@ its own with no GitHub login, and gets 5 minutes. It answers with an overview
 and parts, each a group of hunks with an explanation and what a reviewer
 should check. The agent reads each hunk's first 300 lines. A reply that does
 not put every hunk in exactly one part, or a pull request with more than 600
-hunks or 400 KB of them to read, gets no tour: the Guide says why and points
-to Files. A tour is kept per snapshot under
+hunks or 400,000 characters of them to read, gets no tour: the Guide says why
+and points to Files. A tour is kept per snapshot under
 `~/.cache/herdr-review/_tours/`, so opening the pull request again costs
 nothing until it gets new commits; one of trident's (35 hunks) took 35 seconds
 and about $0.12 by Pi's prices. Opening any pull request sends it to the model
