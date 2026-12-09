@@ -553,8 +553,8 @@ of the Space you work in. Example:
 
 1. 14:00: in the Space `fix uptick images`, you press `C-a C-g`. The dialog
    says it closes the Space and deletes
-   `~/.herdr/worktrees/ckc-de04/fix-uptick-images`, warns about uncommitted
-   changes, and says the branch stays.
+   `~/.herdr/worktrees/ckc-de04/fix-uptick-images` and that the branch stays,
+   and warns if anything in it is uncommitted.
 2. 14:00:05: you press `Enter`. The dialog and the Space close at once.
 3. About two seconds later the folder is gone. Nothing shows unless that fails;
    then a toast names the worktree and gives git's reason. A failed
