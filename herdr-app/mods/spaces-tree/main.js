@@ -29,6 +29,11 @@
 // - A linked worktree whose branch has a GitHub pull request shows as
 //   "#123 title" with its state (gh pr view in the checkout; open green, draft
 //   grey, merged purple, closed red).
+// - A Pi conversation's row ends with the one pull request it is on, from the
+//   pr-strip extension's label (conversationPr): its state icon, "#57", and
+//   "+2" for its other open ones; hover lists them all. Left out when it is the
+//   only one and the Space's row already names it. Its top band row names it
+//   too, in the main checkout as well.
 // - spaces-tree.move-up / .move-down reorder a linked worktree among its
 //   repository's (no key since C-a K / C-a J became pane resizing; bind one in
 //   keys.json); dragging a row still works.
@@ -191,6 +196,47 @@ export function unstarted(labels, dot) {
     && labels?.task_summary_pending !== "1" && !labels?.task_summary_error;
 }
 
+// The pull requests a Pi conversation worked on, oldest first, as the pr-strip
+// extension labels its terminal: [{ repo: "owner/name", number, state, title,
+// current }]. `current`: the one for the checked-out branch; `state` is null
+// until gh has answered.
+export const PRS_LABEL = "pr-strip.prs";
+
+// A conversation's pull requests from its terminal's labels; [] for none or an odd label.
+export function conversationPrs(labels) {
+  let list;
+  try { list = JSON.parse(labels?.[PRS_LABEL] || "[]"); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((p) => p && typeof p.repo === "string" && p.repo && Number.isInteger(p.number) && p.number > 0)
+    .map((p) => ({
+      repo: p.repo,
+      number: p.number,
+      state: PR_STATES.includes(p.state) ? p.state : null,
+      title: typeof p.title === "string" ? p.title : "",
+      current: p.current === true,
+    }));
+}
+
+// The one pull request a conversation's row shows, and how many other open
+// ones it has: the checked-out branch's while it is open, else the newest open
+// one, else the checked-out or newest one (merged or closed). `ref` names the
+// repository too when its pull requests span several ("web#12"); `tip` lists
+// them all, newest first. null without pull requests.
+export function conversationPr(prs) {
+  if (!prs?.length) return null;
+  const live = (p) => !p.state || p.state === "open" || p.state === "draft";
+  const open = prs.filter(live);
+  const current = prs.find((p) => p.current) ?? null;
+  const pr = (current && live(current) ? current : null) ?? open[open.length - 1] ?? current ?? prs[prs.length - 1];
+  const several = new Set(prs.map((p) => p.repo.toLowerCase())).size > 1;
+  const ref = (p) => `${several ? p.repo.split("/").pop() : ""}#${p.number}`;
+  const tip = prs.slice().reverse()
+    .map((p) => `${ref(p)} ${p.state ?? "loading"}${p.current ? ", checked out" : ""}${p.title ? ` \u00b7 ${p.title}` : ""}`)
+    .join("\n");
+  return { pr, more: open.filter((p) => p !== pr).length, ref: ref(pr), tip };
+}
+
 // What a Space row says after its name: its repository, unless the name says
 // it or the row sits under it; then its branch, unless the name or the pull
 // request says it (a worktree is named after its branch). main and master show
@@ -225,19 +271,22 @@ export function formatAge(ms) {
 }
 
 // Subtitle for an active conversation row: repo + PR/worktree, main checkout +
-// non-default branch, plus remote machine and a named tab when there are several.
+// the conversation's PR or a non-default branch, plus remote machine and a
+// named tab when there are several. `pr.ref` (conversationPr's) replaces "#12".
 export function activityWhere({ spaceName = "", git = null, pr = null, tabName = "", tabNamed = false, tabCount = 1, machine = null } = {}) {
   let loc = spaceName;
+  const prText = pr ? `${pr.ref ?? `#${pr.number}`}${pr.title ? ` ${pr.title}` : ""}` : "";
   if (git?.linked) {
     const repo = git.name ?? "";
     const detail = pr
-      ? (pr.title ? `#${pr.number} ${pr.title}` : `#${pr.number}`)
+      ? prText
       : spaceName && spaceName.toLowerCase() !== repo.toLowerCase() ? spaceName : (git.branch ?? "");
     loc = repo && detail ? `${repo} \u00b7 ${detail}` : repo || detail || spaceName;
   } else if (git) {
     const baseName = spaceName || git.name || "";
     const branch = git.branch && !["main", "master"].includes(git.branch) && git.branch.toLowerCase() !== baseName.toLowerCase() ? git.branch : "";
-    loc = branch ? `${baseName} \u00b7 ${branch}` : baseName;
+    const detail = prText || branch;
+    loc = detail ? `${baseName} \u00b7 ${detail}` : baseName;
   }
   const parts = [machine, loc, tabCount > 1 && tabNamed && tabName ? tabName : null].filter(Boolean);
   return parts.join(" \u00b7 ");
@@ -1588,13 +1637,15 @@ export default class SpacesTree extends View {
             title: a.title, address: a.address, cwd: pane?.cwd, spaceName: w.name, tabName: tab?.name, tabNamed: tab?.named, program: a.program?.name,
           });
           const since = this.since[a.address]?.at ?? now;
+          // The conversation's own pull request (pr-strip) before its worktree's; a review keeps the one it reviews.
+          const own = review ? null : conversationPr(conversationPrs(term?.labels));
           return {
             address: a.address,
             pane: a.pane,
             dot: d,
             title: text,
             strong,
-            where: activityWhere({ spaceName: w.name, git: g, pr, tabName: tab?.name ?? "", tabNamed: Boolean(tab?.named), tabCount, machine: w.machine ?? null }),
+            where: activityWhere({ spaceName: w.name, git: g, pr: own ? { ...own.pr, ref: own.ref } : pr, tabName: tab?.name ?? "", tabNamed: Boolean(tab?.named), tabCount, machine: w.machine ?? null }),
             env: env ?? null,
             since,
             age: formatAge(now - since),
@@ -1783,6 +1834,8 @@ export default class SpacesTree extends View {
     const indent = convIndent(r);
     const several = (w.tabs ?? []).length > 1;
     const here = focused()?.pane;
+    // The pull request the Space's row already names (a worktree's branch).
+    const spacePr = r.g?.linked ? this.prs?.[w.id]?.pr ?? null : null;
     const rows = tuck(byTab([
       ...list.map((a) => ({ tab: a.tab, pane: a.pane, agent: a })),
       ...editors.map((p) => ({ tab: p.tab, pane: p.pane, editor: p })),
@@ -1798,6 +1851,9 @@ export default class SpacesTree extends View {
       });
       const d = this.dotOf(a);
       const fan = this.fans?.[a.address];
+      // Its pull request, unless that is the only one and the Space's row names it.
+      const own = conversationPr(conversationPrs(term?.labels));
+      const badge = own && !(own.more === 0 && spacePr?.number === own.pr.number) ? own : null;
       // A worker in its coordinator's Space: one step in, with its line back.
       const inset = worker ? indent + 19 * worker.depth : indent;
       const shows = open && !worker?.hidden;
@@ -1818,6 +1874,7 @@ export default class SpacesTree extends View {
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .child(this.mark(t, d, a.address))
         .child(div().flex_1().min_w(0).truncate().text_color(strong || d === "blocked" || d === "review" ? t.foreground : t.muted).child(text))
+        .when(Boolean(badge), (el) => el.child(this.prBadge(a.address, badge, t)))
         .when(Boolean(fan), (el) => el.child(this.fanFold(a, fan, t)))
         .when(several && Boolean(tab), (el) => el.child(div().flex_none().max_w(70).truncate().text_size(11).text_color(t.dim).child(tab.name)));
       const kids = all.filter((k) => k.parent === a.address && k.state === "live");
@@ -1836,6 +1893,24 @@ export default class SpacesTree extends View {
         .child(this.mark(t, fallbackDot(k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status), k.address))
         .child(div().flex_1().min_w(0).truncate().child(k.name || k.template || k.program?.name || k.address)))];
     });
+  }
+
+  // At a conversation row's end: its pull request's state icon and number, and
+  // how many other open ones it has (conversationPr). Hover lists them all.
+  prBadge(key, { pr, more, ref, tip }, t) {
+    const state = pr.state ?? "open";
+    return h_flex()
+      .id(`conv-pr-${key}`)
+      .flex_none()
+      .gap(3)
+      .items_center()
+      .text_size(11)
+      .text_color(t.dim)
+      .tooltip(tip)
+      .child(svg(this.icons ? prIcon(state) : "mods/workspace-chrome/branch.svg").size(11).flex_none()
+        .text_color(pr.state ? t[PR_TONE[state]] ?? t.dim : t.dim))
+      .child(div().max_w(96).truncate().child(ref))
+      .when(more > 0, (el) => el.child(div().flex_none().child(`+${more}`)));
   }
 
   // On a coordinator's row: how many workers it has, and a chevron that opens
