@@ -19,7 +19,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar like the tab bar and three cards (the sidebar's on either side, a pane's in the middle), one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -342,7 +342,7 @@ change tabs or move worktrees.
 | `C-a [` / `C-a ]` | [Back / forward](#back-and-forward) through the panes you were in, in any tab or Space |
 | `Cmd+[` / `Cmd+]`, `C-a S-↑` / `C-a S-↓` | Previous / next agent (the app's order) |
 | `C-a M-1..9` | The n-th conversation in the sidebar |
-| `C-a g` / `C-a G` / `C-a C-g` | Open / new / remove worktree (the app's dialog) |
+| `C-a g` / `C-a G` / `C-a C-g` | Open / new / [remove](#removing-a-worktree) worktree (a copy of the app's dialog) |
 | `C-a b`, `Cmd+B` | Pin the sidebar in the right-hand panel; again: close the panel, back to the [drawer](#the-window) |
 | `C-a f` | Files in the right-hand panel; again: close the panel |
 | `C-a p` | [Review mode](#review-mode); there, `C-a p` again comes back here |
@@ -546,6 +546,28 @@ of the Space you work in. Example:
   else the one you are in.
 - [`bin/review`](../bin/review) labels the Space's terminal
   `review.pr=<link>`; that label is what puts it under Reviews.
+
+## Removing a worktree
+
+`C-a C-g` removes the worktree the Space is in, after asking. Example:
+
+1. 14:00: in the Space `fix uptick images`, you press `C-a C-g`. The dialog
+   says it closes the Space and deletes
+   `~/.herdr/worktrees/ckc-de04/fix-uptick-images`, warns about uncommitted
+   changes, and says the branch stays.
+2. 14:00:05: you press `Enter`. The dialog and the Space close at once.
+3. About two seconds later the folder is gone. Nothing shows unless that fails;
+   then a toast says the folder stays, why, and that `C-a g` opens it again.
+
+- The dialog is [`worktree-dialog`](../herdr-app/mods/worktree-dialog/main.js),
+  a copy of the app's own (its `mod.json` says which version), because the app
+  puts back its shipped mods on every start. Only Remove differs: the copy in
+  the status bar waits for the Space's terminals to stop, then runs
+  `git worktree remove`. App updates to the dialog don't reach the copy.
+- Something that changed after the dialog opened, such as a new uncommitted
+  change, still keeps the dialog open: "Enter again removes it anyway".
+- Right-click on a Space, then Remove worktree, still opens the app's own
+  dialog, which waits for the deletion.
 
 ## Cleaning up worktrees
 

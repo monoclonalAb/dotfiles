@@ -7,7 +7,7 @@
 //   pane-keys.next / .prev      cycle the panes of this tab (C-a Tab / C-a S-Tab)
 //   pane-keys.go:<direction>    pane.go, after showing a zoomed tab whole (C-a h/j/k/l)
 //   pane-keys.agent:<n>         the n-th conversation in the Spaces tree (C-a M-1..9)
-//   pane-keys.worktree:<action> the worktree dialog: new, open or remove (C-a G / g / C-g)
+//   pane-keys.worktree:<action> the worktree dialog (worktree-dialog): new, open or remove (C-a G / g / C-g)
 //   pane-keys.panel:<id>        the right-hand panel on that view, or closed if it shows it
 //                               (C-a b: the sidebar, C-a f: Files; one
 //                               area on the right, so each replaces the other)
@@ -190,7 +190,7 @@ export default class PaneKeys extends View {
       if (!WORKTREE[value]) throw new Error(`worktree needs new, open or remove, got ${value}`);
       const space = spaces().find((s) => s.active);
       if (!space) return;
-      return openOverlay({ mod: "worktree", kind: "dialog", ...WORKTREE[value], props: { space: space.id, folder: f?.cwd ?? undefined, action: value } });
+      return openOverlay({ mod: "worktree-dialog", kind: "dialog", ...WORKTREE[value], props: { space: space.id, folder: f?.cwd ?? undefined, action: value } });
     }
     if (command === "panel") {
       const plan = panelPlan(layout(), value);

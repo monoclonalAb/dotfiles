@@ -1,9 +1,14 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
+//
+// The app's dialog (mod.json's cloned_from), except that Remove doesn't wait for
+// the deletion: once its checks pass it closes the Space and itself, and the copy
+// in the status bar ({ part: "worker" }) waits for the Space's terminals to stop,
+// deletes the folder and shows a toast only if that fails.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile, nextCommand, notify } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -132,6 +137,7 @@ async function repoOf(folder, on) {
 
 export default class Worktree extends View {
   init(_props, cx) {
+    if (props()?.part === "worker") return this.serve(cx);
     this.on = this.space()?.machine;
     this.userHome = this.on ? null : home();
     this.opening = props()?.action === "open";
@@ -188,7 +194,7 @@ export default class Worktree extends View {
   }
 
   close() {
-    closeOverlay(props().overlay);
+    if (props()?.overlay) closeOverlay(props().overlay);
   }
 
   go(cx) {
@@ -260,16 +266,35 @@ export default class Worktree extends View {
       this.closingTerminals = new Set(panes().filter((p) => p.terminal && tabs.has(p.tab)).map((p) => p.terminal));
       run("space.close", { id: s.id, confirmed: true });
     }
-    // Closing the space queues the kills. Wait for its programs to stop writing.
+    // Closing the space queues the kills. The status bar's copy waits for them, then deletes.
+    run(`worktree-dialog.remove:${JSON.stringify({
+      main: this.repo.main, top: this.repo.top, on: this.on ?? null, force: this.dirty || mods.length > 0,
+      terminals: [...(this.closingTerminals ?? [])], shown: tilde(this.repo.top, this.userHome),
+    })}`);
+    return "";
+  }
+
+  // The status bar's copy: takes each removal a dialog let go of. Each runs on
+  // its own, so the next is taken while one still deletes.
+  serve(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command.startsWith("remove:")) cx.spawn(async (cx) => this.finish(JSON.parse(command.slice(7)), cx));
+      }
+    });
+  }
+
+  async finish({ main, top, on, force, terminals: closing, shown }, cx) {
+    const fail = (why) => notify({ title: "Worktree not removed", body: `${shown} stays; C-a g opens it again. ${why}`, level: "error" });
+    // Wait for the Space's programs to stop writing.
     const deadline = Date.now() + 10_000;
-    while (this.closingTerminals?.size && terminals().some((t) => t.state === "live" && this.closingTerminals.has(t.address))) {
-      if (Date.now() >= deadline) return "The space's terminals haven't stopped yet. Press Enter to check again.";
+    while (terminals().some((t) => t.state === "live" && closing.includes(t.address))) {
+      if (Date.now() >= deadline) return fail("Its terminals hadn't stopped 10 s after its Space closed.");
       await cx.sleep(50);
     }
-    const force = this.dirty || mods.length > 0;
-    const r = await git(this.repo.main, ["worktree", "remove", ...(force ? ["--force"] : []), this.repo.top], this.on, 600_000);
-    if (!r.ok) return r.err || "git worktree remove failed.";
-    return "";
+    const r = await git(main, ["worktree", "remove", ...(force ? ["--force"] : []), top], on, 600_000);
+    if (!r.ok) fail(r.err || "git worktree remove failed.");
   }
 
   key(e, cx) {
@@ -353,6 +378,7 @@ export default class Worktree extends View {
   }
 
   render(cx) {
+    if (props()?.part === "worker") return div();
     const t = theme();
     if (this.opening) return this.renderOpen(t);
     const remove = props()?.action === "remove";
