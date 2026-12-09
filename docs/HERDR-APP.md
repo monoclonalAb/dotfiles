@@ -707,7 +707,8 @@ not put every hunk in exactly one part, or a pull request with more than 600
 hunks or 400,000 characters of them to read, gets no tour: the Guide says why
 and points to Files. A tour is kept per snapshot under
 `~/.cache/herdr-review/_tours/`, so opening the pull request again costs
-nothing until it gets new commits; one of trident's (35 hunks) took 54 seconds
+nothing until it gets new commits or another tour model is chosen; one of
+trident's (35 hunks) took 54 seconds
 and about $0.13 by Pi's prices.
 
 Two settings in Settings > Look, shown while Review mode is on screen, say
