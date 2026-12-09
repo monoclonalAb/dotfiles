@@ -44,6 +44,8 @@ before splitting onto a row below:
   `~/.h/w/r/task-audit-…-addresses (task/audit-…-addresses)` for a Herdr
   worktree at 80 columns. Below 12 columns for either name, the model moves to
   a row of its own and the folder, shortened the same way, takes the whole row.
+  Narrower still (35 columns for that worktree), the row is cut at the edge
+  with `...`, which can also hide a session name.
 - Row 2 progressively drops `(sub)`/`(auto)` and extra decimals, then raw
   `R…`/`W…` cache counts (keeping `CH…%`), then compacts the statuses (hiding
   the default `@main` while keeping switched accounts such as `@work`, and
