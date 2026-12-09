@@ -117,7 +117,7 @@ raywhite-ai #486 and ckc-de04 #293 (119 files); tests on a made-up repo for a PR
 over 8 MiB, one oversized file, and a push while the snapshot loads.
 
 **Step 4 — Overview and guided tour (items 2, 3).** Waits for step 3.
-`bin/review-analyse tour`: Pi agent (GPT-6.1 Sol, as in the prototype) with no tools at all (PR text can try to steer it): `bin/review-analyse` puts the labelled diff and the changed files, bounded, into its prompt; 5-minute limit, empty git
+`bin/review-analyse tour`: Pi agent (GPT-6.2 Sol by default, see Decisions) with no tools at all (PR text can try to steer it): `bin/review-analyse` puts the labelled diff and the changed files, bounded, into its prompt; 5-minute limit, empty git
 and `gh` setup, cached per snapshot; coverage validator (every hunk exactly
 once) with fallback to Files; outline, Part N of M, explanation, reviewer
 concern, Guide | Files.
@@ -307,7 +307,7 @@ Rules:
 - [x] Plan, prototypes, sandbox and bot account (2026-11-19 to 11-25).
 - [x] Step 1 (#47)
 - [x] Step 2 (#48)
-- [ ] Step 3
+- [x] Step 3 (#50)
 - [ ] Step 4 (gate: Eric reads a tour)
 - [ ] Step 9
 - [ ] Step 10
@@ -324,8 +324,22 @@ Rules:
 - **Scope = Devin Review items 1-9:** Eric, 2026-11-25.
 - **Order:** milestone 1 = steps 1, 2, 3, 4, 9, 10, so a review can be read and
   submitted in Herdr first. Proposed; Eric can reorder.
-- **Analysis model:** GPT-6.1 Sol (`pi-agent -m sonnet`), the prototype's model; cost measured in step 4. Proposed.
-- **Analysis runs when a PR is opened**, not in the background. Proposed.
+- **Analysis model:** GPT-6.2 Sol by default, chosen in Settings > Look (Tour
+  model): Eric, 2026-12-09.
+- **Analysis runs when a PR is opened**, not in the background, unless Settings
+  > Look's Tours says *On a click*; work repositories included: Eric,
+  2026-12-09.
+- **Step 4's gate:** Eric read trident #231's tour and said it is right,
+  2026-12-09.
+- **Tour without tools (step 4):** the prompt holds the hunks and the changed
+  files whole when under 100 KB (300 KB in all), thinking `high`. On trident
+  #231 GPT-6.1 Sol put all 35 hunks in 6 parts, then 5 on a second run, in
+  35-38 s for about $0.12 each by Pi's prices, and GPT-6.2 Sol in 5 parts in
+  54 s for $0.13 (the prototype, which could read the repository: 7 groups in
+  61 s). The
+  reply's findings are kept with the tour for step 5, not shown. Proposed.
+- **Where the tour shows:** the overview above the description; a Guide tab
+  after Files, in the checklist's order. Proposed.
 - **Look follows the `eric` layout** (frosted cards, the sidebar's type and
   rows, a tab-bar top bar holding the tabs), replacing the Paper frames
   "D · Mix" with "E · Herdr look (PR open)" and "(Files)": Eric, 2026-12-09.
