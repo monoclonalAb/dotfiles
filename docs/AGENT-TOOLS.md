@@ -220,8 +220,11 @@ rounds build on the earlier ones and stop at three. Each code task adds a line
 to `~/.local/share/rho/ledger.tsv` (outside this repository) saying how it was
 proved and reviewed, so past work can be audited without rereading sessions. `/rho` overrides repository
 rules against committing, pushing or merging. It also covers overnight runs
-("I'm away") and pausing through the [`agent-handoff`](../pi/skills/agent-handoff/SKILL.md)
-skill.
+("I'm away"), paced against the time you say you'll be back, and pausing through the [`agent-handoff`](../pi/skills/agent-handoff/SKILL.md)
+skill. Whatever in the setup gets in its way (a missing login, a tool that fails
+without saying why, a wrong instruction) goes to
+`~/.local/share/rho/problems.tsv` (outside this repository), so harness problems
+surface even when nobody was watching.
 
 Fan-out ([`pi/prompts/rho/fanout.md`](../pi/prompts/rho/fanout.md)) is for
 work that splits into three or more pieces that can run at once, such as an
