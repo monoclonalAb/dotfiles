@@ -302,6 +302,34 @@ class PiParkingTest(unittest.TestCase):
         self.assertEqual(bytes.fromhex(self.runs()[1]["stdin"]), b"yz")
         self.assertEqual(t.proc.wait(10), 0)
 
+    def test_a_note_from_hc_send_wakes_it_and_reaches_pi_as_its_first_message(self):
+        # hc send types the note, then presses Enter about 0.2 s later.
+        short = '<hc from="t7">piece-a: ready. See "/tmp/a b/it\'s café".status.md</hc>'
+        long = '<hc from="t7">' + "word " * 600 + "</hc>"
+        for note in (short, long):
+            with self.subTest(length=len(note)):
+                self.log.unlink(missing_ok=True)
+                t = self.start(FAKE_PI_READ="1")
+                self.parked(t)
+                data = note.encode()
+                for start in range(0, len(data), 1000):
+                    t.type(data[start:start + 1000])
+                    time.sleep(0.1)
+                time.sleep(0.2)
+                t.type(b"\r")
+                self.assertTrue(t.wait_for(lambda: len(self.runs()) == 2))
+                self.assertEqual(self.runs()[1]["args"][-4:], ["--session", self.session, "--", note])
+                self.assertEqual(bytes.fromhex(self.runs()[1]["stdin"]), b"", "the Enter does not reach Pi as well")
+                self.assertEqual(t.proc.wait(10), 0)
+
+    def test_a_note_that_never_gets_its_enter_is_dropped_like_a_key(self):
+        t = self.start()
+        self.parked(t)
+        t.type(b'<hc from="t7">half a note')
+        self.assertTrue(t.wait_for(lambda: len(self.runs()) == 2))
+        self.assertEqual(self.runs()[1]["args"][-2:], ["--session", self.session])
+        self.assertEqual(t.proc.wait(10), 0)
+
     def test_quitting_passes_the_status_through_and_a_failed_park_is_not_parked(self):
         for plan, code in (("quit3", 3), ("quit", 0), ("park7", 7)):
             with self.subTest(plan=plan):
