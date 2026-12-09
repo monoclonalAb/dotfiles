@@ -81,7 +81,7 @@ export function reviewSteps({ tab, files, viewed, read = false, total = null, fa
     },
     {
       title: "Walk the tour",
-      sub: !tour ? "After the snapshot" : tour.status === "loading" ? "Writing the tour…"
+      sub: !tour ? "After the snapshot" : tour.status === "loading" ? "Writing the tour…" : tour.status === "off" ? "Written on a click, in Guide"
         : tour.status === "ready" ? `${toured} of ${parts} parts seen${guide && at + 1 < parts ? ` · next: part ${at + 2}` : ""}`
           : tour.status === "fallback" ? `No tour: ${tour.reason}` : `Tour failed: ${tour.error}`,
       state: walked ? "done" : guide || (allRead && parts > 0) ? "now" : "todo",

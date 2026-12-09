@@ -20,10 +20,11 @@
       as "\\ old mode 100644". A file with more than 20,000 changed lines, or a
       binary one, is `too_large` instead, with no lines.
 
-  review-analyse tour <link> <snapshot id>
-      Asks an agent (Pi with GPT-6.1 Sol and no tools at all) for an
-      overview of the pull request and a tour of its diff: parts, each a
-      group of hunks with an explanation and what a reviewer should check.
+  review-analyse tour <link> <snapshot id> [--model <provider/id>]
+      Asks an agent (Pi with GPT-6.2 Sol, or --model, and no tools at all)
+      for an overview of the pull request and a tour of its diff: parts,
+      each a group of hunks with an explanation and what a reviewer should
+      check.
       The agent gets the title, the description, every hunk labelled H1..Hn
       and the changed files whole when small, all bounded, in its prompt,
       and runs in an empty home of its own, with no GitHub login, for at most
@@ -32,8 +33,8 @@
       `status` "ready" with `overview` and `parts` (each hunk by file, where
       it starts in `diff`'s lines and how many lines it has), or "fallback"
       with a `reason` when the diff is too big or the reply doesn't put
-      every hunk in exactly one part. A ready tour is kept per snapshot
-      under ~/.cache/herdr-review/_tours/.
+      every hunk in exactly one part. A ready tour is kept per snapshot and
+      model under ~/.cache/herdr-review/_tours/.
 
 Review mode's mods run it (herdr-app/mods/review-nav and review-page); its
 plan is docs/plans/active/2026-11-25-review-mode.md (steps 3 and 4). It reads
@@ -65,9 +66,10 @@ MAX_FILES = 500  # files listed: Review mode's Files view draws each one
 SAYS = re.compile(r"^(old mode|new mode|new file mode|deleted file mode|similarity index|rename from|rename to|copy from|copy to|Binary files) ")
 TOO_LARGE = 20000  # changed lines past which a file's diff is not shown
 TIMEOUT = 600
-# The tour: the prototype's model (pi-agent -m sonnet), and what of the pull
-# request its prompt holds.
-TOUR_MODEL = "openai-codex/gpt-6.1-sol"
+# The tour: its model unless --model names another (Review mode's Tour model
+# setting), and what of the pull request its prompt holds.
+TOUR_MODEL = "openai-codex/gpt-6.2-sol"
+MODEL = re.compile(r"^[\w.-]+/[\w.-]+$")
 TOUR_THINKING = "high"
 TOUR_TIMEOUT = 300
 TOUR_VERSION = 2  # change it when the prompt changes, so tours are made again
@@ -469,14 +471,14 @@ def agent_environment(env, home, pi):
     return agent
 
 
-def agent_args(pi, env):
+def agent_args(pi, model, env):
     agent_dir = env.get("PI_CODING_AGENT_DIR") or str(Path(env["HOME"]) / ".pi/agent")
     return [pi, "-p", "--mode", "json", "--agent-dir", agent_dir, "--no-session", "--no-tools", "--no-extensions",
             "--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-themes",
-            "--model", TOUR_MODEL, "--thinking", TOUR_THINKING, "--system-prompt", TOUR_SYSTEM]
+            "--model", model, "--thinking", TOUR_THINKING, "--system-prompt", TOUR_SYSTEM]
 
 
-def ask_agent(prompt, timeout, env):
+def ask_agent(prompt, model, timeout, env):
     """Runs Pi with no tools in an empty folder of its own, the prompt on
     stdin; returns its last answer's text and usage."""
     scratch = Path(tempfile.mkdtemp(prefix="review-tour-"))
@@ -485,7 +487,7 @@ def ask_agent(prompt, timeout, env):
         home.mkdir()
         pi = pi_command()
         try:
-            process = subprocess.Popen(agent_args(pi, env), cwd=home, env=agent_environment(env, home, pi),
+            process = subprocess.Popen(agent_args(pi, model, env), cwd=home, env=agent_environment(env, home, pi),
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         except OSError as error:
             raise AnalyseError(f"Pi: {error}")
@@ -516,10 +518,10 @@ def ask_agent(prompt, timeout, env):
     return text, answer.get("usage") or {}
 
 
-def make_tour(link, snapshot_id, env, timeout):
+def make_tour(link, snapshot_id, model, env, timeout):
     _owner, _repo, link, repo_path, head, merge_base, base = pinned(link, snapshot_id, env)
     files = changed_files(repo_path, merge_base, head, env)
-    answer = {"pr": link, "snapshot": snapshot_id, "model": TOUR_MODEL}
+    answer = {"pr": link, "snapshot": snapshot_id, "model": model}
     try:
         hunks, left_out = hunks_of(repo_path, merge_base, head, files, env)
     except TooBig as error:
@@ -529,7 +531,7 @@ def make_tour(link, snapshot_id, env, timeout):
     pr = json.loads(run(["gh", "pr", "view", link, "--json", "title,body"], env, timeout=60))
     prompt = tour_prompt({**pr, "base": base}, files, hunks, left_out, context_files(repo_path, head, files, env))
     started = time.monotonic()
-    text, usage = ask_agent(prompt, timeout, env)
+    text, usage = ask_agent(prompt, model, timeout, env)
     tour, reason = read_reply(text, hunks)
     answer |= {"seconds": round(time.monotonic() - started), "hunks": len(hunks), "left_out": left_out,
                "cost": (usage.get("cost") or {}).get("total"), "tokens": {k: usage.get(k) for k in ("input", "output", "cacheRead")}}
@@ -538,17 +540,19 @@ def make_tour(link, snapshot_id, env, timeout):
     return answer | {"status": "ready"} | tour
 
 
-def tour_path(owner, repo, snapshot_id, env):
-    key = hashlib.sha256(f"{TOUR_VERSION}\n{snapshot_id}".encode()).hexdigest()[:40]
+def tour_path(owner, repo, snapshot_id, model, env):
+    key = hashlib.sha256(f"{TOUR_VERSION}\n{model}\n{snapshot_id}".encode()).hexdigest()[:40]
     return Path(env["HOME"]) / ".cache/herdr-review/_tours" / owner.lower() / repo.lower() / f"{key}.json"
 
 
-def tour(link, snapshot_id, env, timeout):
+def tour(link, snapshot_id, model, env, timeout):
     """The snapshot's tour, from the cache or made now. One agent at a time
     per snapshot: a second caller (another view, or Review mode restarted by
     a layout switch) waits for the first's tour."""
     owner, repo, link, *_ = pinned(link, snapshot_id, env)
-    path = tour_path(owner, repo, snapshot_id, env)
+    if not MODEL.match(model):
+        raise AnalyseError(f"not a model: {model}")
+    path = tour_path(owner, repo, snapshot_id, model, env)
     folder, key = path.parent, path.stem
     lock = folder / f"{key}.lock"
 
@@ -557,7 +561,7 @@ def tour(link, snapshot_id, env, timeout):
             kept = json.loads(path.read_text())
         except (OSError, ValueError):
             return None
-        return kept if kept.get("pr") == link and kept.get("snapshot") == snapshot_id and kept.get("status") == "ready" else None
+        return kept if kept.get("pr") == link and kept.get("snapshot") == snapshot_id and kept.get("model") == model and kept.get("status") == "ready" else None
 
     folder.mkdir(parents=True, exist_ok=True)
     waited_until = time.monotonic() + timeout + 60
@@ -580,7 +584,7 @@ def tour(link, snapshot_id, env, timeout):
     try:
         if (kept := cached()) is not None:  # finished as we took the lock
             return kept
-        answer = make_tour(link, snapshot_id, env, timeout)
+        answer = make_tour(link, snapshot_id, model, env, timeout)
         if answer["status"] == "ready":
             fresh = path.with_name(f".{key}.{os.getpid()}")
             fresh.write_text(json.dumps(answer))
@@ -621,6 +625,7 @@ def main(argv=None):
     guide = commands.add_parser("tour", help="an overview and a guided tour of a snapshot, by an agent")
     guide.add_argument("link")
     guide.add_argument("snapshot")
+    guide.add_argument("--model", default=TOUR_MODEL, help=f"Pi's provider/id (default {TOUR_MODEL})")
     guide.add_argument("--timeout", type=int, default=TOUR_TIMEOUT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     env = environment()
@@ -628,7 +633,7 @@ def main(argv=None):
         if args.command == "snapshot":
             answer = snapshot(args.link, env)
         elif args.command == "tour":
-            answer = tour(args.link, args.snapshot, env, max(1, args.timeout))
+            answer = tour(args.link, args.snapshot, args.model, env, max(1, args.timeout))
         else:
             answer = diff(args.link, args.snapshot, args.path, max(0, args.start), max(1, min(args.lines, PIECE)), env)
     except (AnalyseError, KeyError, ValueError) as error:

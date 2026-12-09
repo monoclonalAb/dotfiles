@@ -53,7 +53,7 @@ async function writeIcons() {
 
 const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
 const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
-const TOUR = "review-mode.tour", PART = "review-mode.part";
+const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
 const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once
 const PAD = 20; // the page's side margin
@@ -94,7 +94,7 @@ export function tabsFor(pr, snap, tour = null) {
 }
 
 // The open pull request's tour, if it is of the snapshot shown: { status:
-// "loading" | "ready" | "fallback" | "error", ...review-analyse tour }.
+// "off" | "loading" | "ready" | "fallback" | "error", ...review-analyse tour }.
 export function tourOf(pr, snap) {
   const tour = shared(TOUR);
   return pr && snap?.status === "ready" && snap.pr === pr.url && tour?.pr === pr.url && tour.snapshot === snap.snapshot ? tour : null;
@@ -403,6 +403,15 @@ export default class ReviewPage extends View {
   // go together and what to check, then the hunks. Without a tour, why not,
   // and the way to the files.
   renderGuide(t, snap, tour, cx) {
+    if (tour?.status === "off") {
+      // Tours are written on a click (Settings > Look); review-nav writes it.
+      return v_flex().px(PAD).py(16).gap(6)
+        .child(div().text_size(13).text_color(t.muted).child("Tours are written on a click. Writing one sends this pull request to the tour model."))
+        .child(div().id("review-guide-write").pt(4).text_size(12.5).text_color(t.accent).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { setShared(ASK, { pr: tour.pr, snapshot: tour.snapshot, nonce: `${Date.now()}-${Math.random()}` }); cx.notify(); })
+          .child("Write the tour"));
+    }
     if (tour?.status !== "ready") {
       const [text, tone] = !snap || snap.status === "loading" ? ["Taking a snapshot…", t.muted]
         : snap.status === "error" ? [snap.error, t.blocked]

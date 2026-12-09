@@ -64,7 +64,7 @@ def toured(ra, link, fresh):
     owner, repo, _number, link = ra.parse_link(link)
     env = ra.environment()
     if fresh:
-        ra.tour_path(owner, repo, snapshot["snapshot"], env).unlink(missing_ok=True)
+        ra.tour_path(owner, repo, snapshot["snapshot"], ra.TOUR_MODEL, env).unlink(missing_ok=True)
     result = subprocess.run([str(COMMAND), "tour", link, snapshot["snapshot"]], capture_output=True, text=True)
     if result.returncode != 0:
         print(f"{link}: tour failed: {result.stderr.strip()}")

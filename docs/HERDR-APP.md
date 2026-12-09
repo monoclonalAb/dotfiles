@@ -696,7 +696,7 @@ any time. Viewed ticks are saved in the pull request's state file (below), per
 snapshot, so a new snapshot starts unticked.
 
 Once the snapshot is in, [`bin/review-analyse tour`](../bin/review-analyse)
-asks an agent for its **tour**: Pi with GPT-6.1 Sol and no tools at all, so
+asks an agent for its **tour**: Pi with GPT-6.2 Sol and no tools at all, so
 nothing in the pull request can make it run a command. Its prompt holds the
 title, the description, every hunk labelled `H1`, `H2`, … and the changed
 files whole when under 100 KB, bounded in total; it runs in an empty home of
@@ -707,9 +707,18 @@ not put every hunk in exactly one part, or a pull request with more than 600
 hunks or 400,000 characters of them to read, gets no tour: the Guide says why
 and points to Files. A tour is kept per snapshot under
 `~/.cache/herdr-review/_tours/`, so opening the pull request again costs
-nothing until it gets new commits; one of trident's (35 hunks) took 35 seconds
-and about $0.12 by Pi's prices. Opening any pull request sends it to the model
-this way.
+nothing until it gets new commits; one of trident's (35 hunks) took 54 seconds
+and about $0.13 by Pi's prices.
+
+Two settings in Settings > Look, shown while Review mode is on screen, say
+when and by which model tours are written (`review.json`'s `options`, saved in
+the app's own `settings.json`):
+
+- **Tours:** *When it opens* (the default) writes one for each pull request
+  you open, which sends it to the model, work repositories included. *On a
+  click* writes none until **Write the tour** in the Guide tab.
+- **Tour model:** GPT-6.2 Sol (the default), GPT-6.1 Sol or GPT-6 Luna. Each
+  model's tour of a snapshot is kept on its own.
 
 The columns are three mods: `review-nav` (left: your pull requests, or the open
 one's files or tour), `review-page` (middle: the open pull request; with props
@@ -722,7 +731,8 @@ which `review-nav` sets and the other two show, as with its snapshot
 (`review-mode.snapshot`), the file shown (`review-mode.file`), its Viewed files
 (`review-mode.viewed`), its tour (`review-mode.tour`) and the tab
 (`review-mode.tab`) and part of the tour shown (`review-mode.part`), which any
-of them can change. A click on **Viewed** above the diff is passed to `review-nav` as
+of them can change. A click on **Write the tour** is passed to `review-nav` as
+`review-mode.ask-tour`, so only `review-nav` starts tours. A click on **Viewed** above the diff is passed to `review-nav` as
 `review-mode.toggle`, so only `review-nav` writes the state file. `review-nav`
 takes the keyboard when Review mode opens: `j`/`k` or the arrows move, `Enter`
 opens, and on the open pull request goes to its files; it ignores any

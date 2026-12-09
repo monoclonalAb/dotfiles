@@ -1,6 +1,44 @@
 {
   "id": "root",
   "type": "column",
+  "options": {
+    "tours": {
+      "kind": "choice",
+      "label": "Tours",
+      "description": "When an agent writes a pull request's overview and tour. Writing one sends the pull request to the tour model.",
+      "default": "open",
+      "choices": [
+        {
+          "value": "open",
+          "label": "When it opens"
+        },
+        {
+          "value": "click",
+          "label": "On a click"
+        }
+      ]
+    },
+    "tour_model": {
+      "kind": "choice",
+      "label": "Tour model",
+      "description": "The model that writes tours, through Pi with no tools.",
+      "default": "openai-codex/gpt-6.2-sol",
+      "choices": [
+        {
+          "value": "openai-codex/gpt-6.2-sol",
+          "label": "GPT-6.2 Sol"
+        },
+        {
+          "value": "openai-codex/gpt-6.1-sol",
+          "label": "GPT-6.1 Sol"
+        },
+        {
+          "value": "openai-codex/gpt-6-luna",
+          "label": "GPT-6 Luna"
+        }
+      ]
+    }
+  },
   "children": [
     {
       "id": "review-bar",

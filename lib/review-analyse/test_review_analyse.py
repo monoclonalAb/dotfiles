@@ -420,7 +420,7 @@ class ReviewAnalyse(unittest.TestCase):
         for flag in ("-p", "--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--no-session"):
             self.assertIn(flag, argv)
         self.assertFalse({"--tools", "-t", "-e", "--extension", "--skill", "--mcp"} & set(argv), argv)
-        self.assertEqual(argv[argv.index("--model") + 1], "openai-codex/gpt-6.1-sol")
+        self.assertEqual(argv[argv.index("--model") + 1], "openai-codex/gpt-6.2-sol")
         self.assertEqual(argv[argv.index("--agent-dir") + 1], str(self.home / ".pi/agent"))
         agent = run["env"]
         self.assertNotEqual(agent["HOME"], str(self.home))
@@ -432,6 +432,21 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(run["git_config"], "", "git sees no configuration, so no credential helper")
         self.assertNotEqual(run["credential"], 0, "git has no credential for github.com")
         self.assertFalse(Path(agent["HOME"]).exists(), "the agent's home is removed afterwards")
+
+    def test_another_model_gets_its_own_tour(self):
+        snap = self.snapshot_of_feature()
+        self.fake_pi(reply=self.reply(["H1", "H2", "H3", "H4"]))
+        first, _ = self.answer("tour", LINK, snap)
+        luna, _ = self.answer("tour", LINK, snap, "--model", "openai-codex/gpt-6-luna")
+        again, _ = self.answer("tour", LINK, snap, "--model", "openai-codex/gpt-6-luna")
+        self.assertEqual((first["model"], luna["model"], again["model"]),
+                         ("openai-codex/gpt-6.2-sol", "openai-codex/gpt-6-luna", "openai-codex/gpt-6-luna"))
+        models = [run["argv"][run["argv"].index("--model") + 1] for run in self.runs()]
+        self.assertEqual(models, ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6-luna"], "each model asked once, then kept")
+        result = self.run_command("tour", LINK, snap, "--model=--tools=bash")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a model", result.stderr.decode())
+        self.assertEqual(len(self.runs()), 2)
 
     def test_a_reply_that_is_not_a_whole_tour_falls_back_and_is_not_kept(self):
         snap = self.snapshot_of_feature()

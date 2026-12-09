@@ -13,7 +13,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { appHome, checking, exec, home, props, readTextFile, settings, setShared, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, exec, home, layoutOptions, props, readTextFile, settings, setShared, shared, theme, window, writeTextFile } from "herdr";
 
 // The eric layout's look, as its sidebar (spaces-tree) draws it: this column
 // is a frosted chrome card like the sidebar, with its headings, counts and
@@ -63,10 +63,11 @@ export const SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWE
 // a Viewed click in the middle column ({ pr, snapshot, path, nonce }), which
 // only this mod saves.
 export const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
-// The snapshot's tour ({ pr, snapshot, status: "loading" | "ready" |
-// "fallback" | "error", ...review-analyse tour }) and the part of it shown
-// ({ pr, snapshot, index, seen }).
-export const TOUR = "review-mode.tour", PART = "review-mode.part";
+// The snapshot's tour ({ pr, snapshot, status: "off" | "loading" | "ready" |
+// "fallback" | "error", ...review-analyse tour }; "off" until asked for when
+// tours are written on a click), the part of it shown ({ pr, snapshot,
+// index, seen }), and a click on Write the tour ({ pr, snapshot, nonce }).
+export const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
 // The agent has 5 minutes; review-analyse also reads the diff, or waits for
 // a tour of the same snapshot already being written.
@@ -255,6 +256,13 @@ export function navKey(e) {
   return { j: 1, down: 1, k: -1, up: -1, enter: "open", escape: "back", v: "viewed" }[e?.key] ?? null;
 }
 
+// Review mode's settings (review.json's options, in Settings > Look): whether
+// a tour is written when a pull request opens or on a click, and its model.
+export function tourSettings() {
+  const o = layoutOptions() ?? {};
+  return { auto: o.tours !== "click", model: typeof o.tour_model === "string" ? o.tour_model : null };
+}
+
 // The open pull request's tour, if it is of the snapshot shown.
 export function tourOf(pr, snap) {
   const tour = shared(TOUR);
@@ -387,6 +395,7 @@ export default class ReviewNav extends View {
     }
     this.selected = shared(OPEN)?.url ?? null;
     this.toggled = shared(TOGGLE)?.nonce ?? null; // a click from before a restart is not replayed
+    this.asked = shared(ASK)?.nonce ?? null;
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.scroll = ScrollHandle.new();
@@ -399,9 +408,10 @@ export default class ReviewNav extends View {
     if (open && snap?.pr === open.url && snap.status === "loading") this.snapshot(open, cx);
     // Or stopped between the snapshot and reading its Viewed ticks.
     else if (open && snap?.pr === open.url && snap.status === "ready" && !(shared(VIEWED)?.snapshot === snap.snapshot && shared(VIEWED)?.pr === open.url)) this.readViewed(open.url, snap.snapshot, cx);
-    // A tour still being written, or never asked for, is asked for again:
-    // review-analyse waits for the one already running.
-    if (open && snap?.pr === open.url && snap.status === "ready" && [undefined, "loading"].includes(tourOf(open, snap)?.status)) this.tour(open.url, snap.snapshot, cx);
+    // A tour still being written is asked for again (review-analyse waits for
+    // the one already running), and one never asked for as the settings say.
+    const toured = tourOf(open, snap)?.status;
+    if (open && snap?.pr === open.url && snap.status === "ready" && (toured === "loading" || toured === undefined)) this.tourOrWait(open.url, snap.snapshot, toured === "loading", cx);
     cx.spawn(async (cx) => {
       const kept = keptList(await readTextFile(keptPath()).catch(() => null));
       if (!kept || this.list) return; // a fresh list came first
@@ -534,21 +544,29 @@ export default class ReviewNav extends View {
         const kept = file?.pr === pr.url && next.files.some((f) => f.path === file.path);
         if (next.files.length) setShared(FILE, { pr: pr.url, snapshot: next.snapshot, path: kept ? file.path : next.files[0].path });
         this.readViewed(pr.url, next.snapshot, cx);
-        this.tour(pr.url, next.snapshot, cx);
+        this.tourOrWait(pr.url, next.snapshot, false, cx);
       }
       cx.notify();
     });
+  }
+
+  // Asks for the tour now, or, when tours are written on a click, marks it
+  // "off" until Write the tour asks (ASK).
+  tourOrWait(url, snapshot, asked, cx) {
+    if (asked || tourSettings().auto) this.tour(url, snapshot, cx);
+    else setShared(TOUR, { pr: url, snapshot, status: "off" });
   }
 
   // Asks an agent for the snapshot's overview and tour (TOUR); review-analyse
   // keeps a written tour, so asking again for the same snapshot is free.
   tour(url, snapshot, cx) {
     const request = `${Date.now()}-${Math.random()}`;
+    const { model } = tourSettings();
     setShared(TOUR, { pr: url, snapshot, status: "loading", request });
     cx.spawn(async (cx) => {
       let next;
       try {
-        next = answer(await analyse(["tour", url, snapshot], TOUR_TIMEOUT));
+        next = answer(await analyse(["tour", url, snapshot, ...(model ? ["--model", model] : [])], TOUR_TIMEOUT));
       } catch (e) {
         next = { pr: url, snapshot, status: "error", error: String(e?.message ?? e).split("\n")[0] };
       }
@@ -662,6 +680,13 @@ export default class ReviewNav extends View {
       const snap = shared(SNAPSHOT);
       if (snap?.pr === toggle.pr && snap.snapshot === toggle.snapshot) this.tick(toggle.path, cx);
     }
+    // Write the tour, clicked in the middle column.
+    const ask = shared(ASK);
+    if (ask && ask.nonce !== this.asked) {
+      this.asked = ask.nonce;
+      const tour = tourOf(shared(OPEN), shared(SNAPSHOT));
+      if (tour?.pr === ask.pr && tour.snapshot === ask.snapshot && tour.status === "off") this.tour(ask.pr, ask.snapshot, cx);
+    }
     const t = ink(theme());
     // The sidebar's base: 13 px, medium weight; the card round it is the
     // layout's (review.json), chrome on chrome as the eric sidebar paints it.
@@ -766,7 +791,8 @@ export default class ReviewNav extends View {
     // The first part counts as seen once it shows.
     if (ready && !seen.includes(index)) showPart(ready, index);
     const status = snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error
-      : !tour || tour.status === "loading" ? "Writing the tour…" : !ready ? `No tour: ${tour.reason ?? tour.error}` : null;
+      : !tour || tour.status === "loading" ? "Writing the tour…" : tour.status === "off" ? "Tours are written on a click."
+        : !ready ? `No tour: ${tour.reason ?? tour.error}` : null;
     const rows = (ready?.parts ?? []).map((p, i) => {
       const files = [...new Set(p.hunks.map((h) => h.path.slice(h.path.lastIndexOf("/") + 1)))];
       const on = i === index;
