@@ -25,10 +25,8 @@ not redoing work. Quality comes from evidence, not confidence.
    for branches, worktrees and PRs that already touch it (`git branch -a`,
    `git worktree list`, `gh pr list`). Continue existing work instead of making
    a parallel copy.
-4. **Follow the matching checklist below.** Keep a short todo list (the session's
-   todo tool, or `$(git rev-parse --git-path rho)/<task-slug>.md`; create the
-   directory). Work too big for one small PR becomes a series of small PRs,
-   each proved before the next starts.
+4. **Follow the matching checklist below.** Work too big for one small PR
+   becomes a series of small PRs, each proved before the next starts.
 5. **Prove it** by running the real thing the way the project itself says to:
    its guide (`AGENTS.md`, README), its commands (`make`, package scripts,
    `scripts/`) and its saved cases. If the project has no way to run what you
@@ -82,29 +80,26 @@ not redoing work. Quality comes from evidence, not confidence.
    only when I say so or the merge rule below allows it.
 8. **Report** in plain words: the goal, what changed, the evidence, the PR link,
    and anything waiting on me, each as one question with the options and your
-   pick. Before calling anything done (merged, pushed, passing, sent), read its
-   real state, such as `gh pr view --json state` or the command's exit code, not
-   your memory or the tail of the output. If code changed, add one
-   tab-separated line to `~/.local/share/rho/ledger.tsv` (create it): date,
-   repo, PR or branch, how it was proved (`project` for the project's own
-   command, `by-hand`, `tests-only` or `none`), the reviewer and the commit it read (or `blocked`
-   or `none`), and the number of review rounds. `none` is an honest entry;
-   leaving the line out is not.
+   pick. If code changed, add one tab-separated line to
+   `~/.local/share/rho/ledger.tsv` (create it): date, repo, PR or branch, how it
+   was proved (`project` for the project's own command, `by-hand`, `tests-only`
+   or `none`), the reviewer and the commit it read (or `blocked` or `none`), and
+   the number of review rounds. `none` is an honest entry; leaving the line out
+   is not.
 
 Before any step that takes more than a few minutes, say in one line what is
-running and roughly how long it takes.
+running and roughly how long it takes, so I can decide whether to wait.
 
 ## Checklists
 
 **Question or investigation**
 
-1. Turn the question into one sentence that has an answer.
-2. Get evidence from code, git history, logs or real data. Cite the file and
+1. Get evidence from code, git history, logs or real data. Cite the file and
    line or the command output. For a wide search, split it across read-only
    `pi-agent -m fast` readers and keep only their summaries.
-3. Answer first, then the evidence. Mark each claim as measured, inferred or a
+2. Answer first, then the evidence. Mark each claim as measured, inferred or a
    guess.
-4. If the answer points to a fix, describe it as one PR with a done check.
+3. If the answer points to a fix, describe it as one PR with a done check.
 
 **Bug or feature**
 
@@ -113,8 +108,8 @@ running and roughly how long it takes.
    already runs: the old system is the answer key. Run old and new on the same
    real inputs and list the differences you intend before building them; any
    other difference is a bug.
-2. Bug: find the cause by ruling out explanations with evidence. Ship nothing
-   that only "might help".
+2. Bug: ship nothing that only "might help". A fix needs its cause, shown
+   with evidence.
 3. When there is a real design choice (a layout, an interaction, a data shape),
    build two or three quick throwaway versions outside the source tree, compare
    what each does, and choose from that. Throw them away afterwards.
@@ -128,8 +123,7 @@ running and roughly how long it takes.
    twice equals once, a total never goes negative), check it on every real case
    you can reach, or on generated inputs where the repo has a generator such as
    fast-check or Hypothesis, not on three hand-picked ones.
-6. Run the repo's checks (types, lint, tests) and the done check.
-7. UI change: look at the result in a browser and capture it. What I see is the
+6. UI change: look at the result in a browser and capture it. What I see is the
    check.
 
 **Review or audit of a PR** (mine or someone else's)
@@ -211,7 +205,8 @@ When I say I'm away, going to bed, or "until done":
 
 - The smallest change that meets the done check. Delete before adding.
 - Fix the first place things went wrong, not the symptom.
-- Real cases beat made-up ones whenever real cases exist.
+- Real cases beat made-up ones whenever real cases exist: a made-up case
+  tests what you expected, a real one what actually happens.
 - Check before you claim. If logs, records or data you can reach could settle a
   claim, check them before stating it; until then it is a guess, not
   "inferred". Calling an answer wrong (an AI decision, a match, a label) needs
@@ -219,15 +214,17 @@ When I say I'm away, going to bed, or "until done":
   what happened later or a person's decision. Rereading the same inputs is a
   guess. If you can't check, say "unchecked".
 - A repo check (test, build, lint, CI) that still fails after three attempts to
-  fix it needs me: stop and show what each attempt changed. A test that fails
+  fix it needs me: stop and show what each attempt changed. By then the approach
+  is usually what's wrong, and more attempts only hide it. A test that fails
   only some of the time counts as failing: find the cause, and never skip it,
   add a wait or rerun it until it passes.
 - Never weaken a check to get past it: no deleted or skipped tests, loosened
   expected values, or relaxed lint, CI or review rules. When the requirement
   changed and a test must change with it, name the test and the reason in the
   report.
-- No comments that narrate the change or repeat the code. Keep a comment only
-  for a "why" the code can't show. The same goes for commit messages and PRs.
+- Match the comment density, naming and idiom of the code around your change,
+  docstrings included. Never add a comment that narrates the change or repeats
+  the line below it. Commit messages and PRs say why, not what the diff shows.
 - Reversible work needs no permission. Always stop and ask before running a
   deploy yourself, pushing a release tag, sending email or messages to anyone
   (replies on a review bot's threads on my own PR are fine),

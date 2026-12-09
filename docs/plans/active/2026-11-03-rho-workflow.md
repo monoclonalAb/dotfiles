@@ -291,6 +291,15 @@ without the interactive interface.
 - **Property tests only where a generator exists** (2026-11-17): the blog
   recommends generated inputs, but findings must survive real data, so an
   always-true rule is checked on every real case first.
+- **Fewer how-to steps** (owner, 2026-12-09), after Anthropic's
+  [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/):
+  lines that told the model how to do what current models do unprompted were
+  removed (the todo list, "read its real state" before reporting, "turn the
+  question into one sentence", "run the repo's checks"), the comment rule now
+  follows the surrounding code, and a few kept rules say why. Preferences,
+  permissions and the second opinion stay. A real `/rho` run on a scratch repo
+  with this prompt still ran `make check`, committed red before green, got a
+  review and reported that no PR could be opened.
 - **Left out from pstack** (owner): "explain the number" and "attack the
   premise", as well as model panels, the 23 playbooks (three later ported, see
   above), orchestration (later replaced by fan-out, below), PR-stack
