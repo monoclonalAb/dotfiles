@@ -307,7 +307,7 @@ Rules:
 - [x] Plan, prototypes, sandbox and bot account (2026-11-19 to 11-25).
 - [x] Step 1 (#47)
 - [x] Step 2 (#48)
-- [ ] Step 3
+- [x] Step 3 (#50)
 - [ ] Step 4 (gate: Eric reads a tour)
 - [ ] Step 9
 - [ ] Step 10
@@ -326,6 +326,13 @@ Rules:
   submitted in Herdr first. Proposed; Eric can reorder.
 - **Analysis model:** GPT-6.1 Sol (`pi-agent -m sonnet`), the prototype's model; cost measured in step 4. Proposed.
 - **Analysis runs when a PR is opened**, not in the background. Proposed.
+- **Tour without tools (step 4):** the prompt holds the hunks and the changed
+  files whole when under 100 KB (300 KB in all), thinking `high`. On trident
+  #231 it put all 35 hunks in 6 parts in 35 s for about $0.12 by Pi's prices
+  (the prototype, which could read the repository: 7 groups in 61 s). The
+  reply's findings are kept with the tour for step 5, not shown. Proposed.
+- **Where the tour shows:** the overview above the description; a Guide tab
+  after Files, in the checklist's order. Proposed.
 - **Look follows the `eric` layout** (frosted cards, the sidebar's type and
   rows, a tab-bar top bar holding the tabs), replacing the Paper frames
   "D · Mix" with "E · Herdr look (PR open)" and "(Files)": Eric, 2026-12-09.

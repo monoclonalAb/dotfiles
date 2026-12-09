@@ -614,8 +614,9 @@ The groups:
 `C-a p` turns the window into a screen for reviewing GitHub pull requests: the
 `review` layout. `C-a p` there brings back the `eric` layout. The
 [Review mode plan](plans/active/2026-11-25-review-mode.md) builds it in steps;
-so far it lists your pull requests and shows one's description, diff (file by
-file) and checks, with a checklist of the review beside them. It looks like the
+so far it lists your pull requests and shows one's description with an
+overview by an agent, its diff (file by file, or as a guided tour) and checks,
+with a checklist of the review beside them. It looks like the
 `eric` layout: the same frosted window, a top bar drawn like the tab bar with
 the pull request's tabs as its pills, the sidebar's card, headings and rows on
 either side, and a pane's card with a pane header in the middle. Its design is
@@ -631,7 +632,9 @@ the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
    and state; below it, who wants to merge which branch into which, its size,
    and its text. The list stays on the left. On the right,
    **Your review** lists four steps: read the description, read the files,
-   walk the tour, submit. The last two are not available yet.
+   walk the tour, submit. The last is not available yet. Meanwhile an agent
+   writes the pull request's tour; within a minute or so its **Overview**
+   appears above the text.
 3. 10:02: `Enter` again (or **Files** in the top bar, or **Start with the files**)
    turns the left into the pull request's files and shows the first one's
    diff. `j`/`k` go through the files; `v` (or **Viewed** above the diff)
@@ -639,7 +642,12 @@ the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
    file**, the next one not yet viewed. `Esc` (or **All pull requests**) goes
    back to the list and the description; Files opens on the same file again.
    **Checks** says whether the checks passed and links to them on GitHub.
-4. 10:05: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
+4. 10:04: with every file viewed, the checklist offers **Walk the tour** (or
+   **Guide** in the top bar). The left lists the tour's parts; the middle
+   shows part 1 of 6: its title, why its hunks go together, what to check, and
+   the hunks themselves, from any files. `j`/`k` (or **Previous** and **Next
+   part**) move through the parts, and each one shown counts as seen.
+5. 10:08: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
    folded and the panel still shows Files. Next time, `#42` is still open.
 
 The list is GitHub's pull request search, as `gh search prs --state=open
@@ -687,8 +695,23 @@ for a big one; later ones fetch only what is new. The cache can be deleted at
 any time. Viewed ticks are saved in the pull request's state file (below), per
 snapshot, so a new snapshot starts unticked.
 
+Once the snapshot is in, [`bin/review-analyse tour`](../bin/review-analyse)
+asks an agent for its **tour**: Pi with GPT-6.1 Sol and no tools at all, so
+nothing in the pull request can make it run a command. Its prompt holds the
+title, the description, every hunk labelled `H1`, `H2`, … and the changed
+files whole when under 100 KB, bounded in total; it runs in an empty home of
+its own with no GitHub login, and gets 5 minutes. It answers with an overview
+and parts, each a group of hunks with an explanation and what a reviewer
+should check. A reply that does not put every hunk in exactly one part, or a
+pull request with more than 600 hunks or 400 KB of diff, gets no tour: the
+Guide says why and points to Files. A tour is kept per snapshot under
+`~/.cache/herdr-review/_tours/`, so opening the pull request again costs
+nothing until it gets new commits; one of trident's (35 hunks) took 35 seconds
+and about $0.12 by Pi's prices. Opening any pull request sends it to the model
+this way.
+
 The columns are three mods: `review-nav` (left: your pull requests, or the open
-one's files), `review-page` (middle: the open pull request; with props
+one's files or tour), `review-page` (middle: the open pull request; with props
 `{ "part": "bar" }` it is also the top bar that drags the window and holds the
 tabs) and `review-side` (right: the Your review checklist, with checks,
 reviewers and labels at its foot). The cards round them (fill, border, corners)
@@ -696,8 +719,9 @@ are drawn by [`review.json`](../herdr-app/layouts/review.json) with the `eric`
 layout's sidebar and pane values, which a test compares with `eric.json`. The open pull request is the shared `review-mode.open`,
 which `review-nav` sets and the other two show, as with its snapshot
 (`review-mode.snapshot`), the file shown (`review-mode.file`), its Viewed files
-(`review-mode.viewed`) and the tab (`review-mode.tab`), which any of them can
-change. A click on **Viewed** above the diff is passed to `review-nav` as
+(`review-mode.viewed`), its tour (`review-mode.tour`) and the tab
+(`review-mode.tab`) and part of the tour shown (`review-mode.part`), which any
+of them can change. A click on **Viewed** above the diff is passed to `review-nav` as
 `review-mode.toggle`, so only `review-nav` writes the state file. `review-nav`
 takes the keyboard when Review mode opens: `j`/`k` or the arrows move, `Enter`
 opens, and on the open pull request goes to its files; it ignores any
