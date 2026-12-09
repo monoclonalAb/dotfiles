@@ -322,6 +322,23 @@ class PiParkingTest(unittest.TestCase):
                 self.assertEqual(bytes.fromhex(self.runs()[1]["stdin"]), b"", "the Enter does not reach Pi as well")
                 self.assertEqual(t.proc.wait(10), 0)
 
+    def test_notes_from_two_senders_at_once_both_reach_pi(self):
+        # Two workers ring a parked coordinator together: the second note, or a stray
+        # key, can follow the first note's Enter in the same read.
+        first, second = '<hc from="t7">piece-a: ready</hc>', "<hc from=\"t9\">piece-b: it's\nblocked</hc>"
+        for after in (second.encode() + b"\r", b"y"):
+            with self.subTest(after=after):
+                self.log.unlink(missing_ok=True)
+                t = self.start(FAKE_PI_READ="1")
+                self.parked(t)
+                t.type(first.encode())
+                time.sleep(0.2)
+                t.type(b"\r" + after)
+                self.assertTrue(t.wait_for(lambda: len(self.runs()) == 2))
+                notes = [first] if after == b"y" else [first, second]
+                self.assertEqual(self.runs()[1]["args"][-3 - len(notes):], ["--session", self.session, "--", *notes])
+                self.assertEqual(t.proc.wait(10), 0)
+
     def test_a_note_that_never_gets_its_enter_is_dropped_like_a_key(self):
         t = self.start()
         self.parked(t)
