@@ -18,6 +18,11 @@
 // semantic colour. Display-only: nothing is added to or rewritten in model
 // context. Tracked PRs and removals are stored as non-model-visible custom
 // session entries so they survive /resume and /reload.
+//
+// In the Herdr desktop app (HC_TERMINAL_ID set) it also labels its terminal
+// with the list (`pr-strip.prs`, see labelValue), so the sidebar
+// (herdr-app/mods/spaces-tree) can show the conversation's pull request. The
+// label stays when Pi quits, as a parked Pi keeps its row.
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink, truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
@@ -29,6 +34,10 @@ export const FINAL_TTL_MS = 900_000;
 export const TICK_MS = 15_000;
 export const GH_TIMEOUT_MS = 15_000;
 export const MAX_PER_TICK = 3;
+export const LABEL_KEY = "pr-strip.prs";
+/** The newest PRs the label carries, and how long a title in it may be. */
+export const LABEL_MAX_PRS = 20;
+export const LABEL_MAX_TITLE = 100;
 
 const PR_URL_RE = /https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#][^\s<>"')\]`}]*)?/gi;
 const SHORTHAND_RE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
@@ -103,6 +112,34 @@ export interface PrStripOptions {
   now?: () => number;
   hyperlinks?: () => boolean;
   tickMs?: number;
+  /** Where HC_TERMINAL_ID and HC_BIN_PATH come from (default: process.env). */
+  env?: Record<string, string | undefined>;
+}
+
+/** One PR in the `pr-strip.prs` label. `state` is null until gh has answered. */
+export interface LabelPr {
+  repo: string;
+  number: number;
+  state: PrState | null;
+  title?: string;
+  /** The PR for the worktree's checked-out branch. */
+  current?: true;
+}
+
+/**
+ * The `pr-strip.prs` label: the tracked PRs, oldest first, as JSON
+ * (`[{"repo":"acme/web","number":412,"state":"open","title":"…","current":true}]`),
+ * or "" (which removes the label) when none are tracked.
+ */
+export function labelValue(records: readonly PrRecord[], currentKey?: string): string {
+  const list: LabelPr[] = records.slice(-LABEL_MAX_PRS).map(({ ref, status }) => {
+    const pr: LabelPr = { repo: `${ref.owner}/${ref.repo}`, number: ref.number, state: status?.state ?? null };
+    const title = status?.title?.trim();
+    if (title) pr.title = Array.from(title).slice(0, LABEL_MAX_TITLE).join("");
+    if (ref.key === currentKey) pr.current = true;
+    return pr;
+  });
+  return list.length ? JSON.stringify(list) : "";
 }
 
 export function makePrRef(owner: string, repo: string, number: number): PrRef {
@@ -406,6 +443,7 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
   const now = options.now ?? (() => Date.now());
   const hyperlinks = options.hyperlinks ?? defaultHyperlinks;
   const tickMs = options.tickMs ?? TICK_MS;
+  const env = options.env ?? process.env;
 
   let active = false;
   let generation = 0;
@@ -423,9 +461,44 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
   let branchCheckBusy = false;
   let lastCheckedBranch = "";
   let lastBranchCheckAt = 0;
+  // The PR for the checked-out branch, and the label last written (undefined: none yet).
+  let currentKey: string | undefined;
+  let published: string | undefined;
+  let publishing = false;
+  let publishAgain = false;
 
+  // Label this Herdr app terminal with the tracked PRs, when they changed.
+  async function publishLabel() {
+    const terminal = env.HC_TERMINAL_ID?.trim();
+    if (!active || !terminal) return;
+    // Wait for gh's first answers: a reopened Pi would otherwise replace the
+    // states its last run wrote with unknown ones for a moment.
+    if (records.some((r) => !r.status && !r.error)) return;
+    const value = labelValue(records, currentKey);
+    if (value === published) return;
+    if (publishing) {
+      publishAgain = true;
+      return;
+    }
+    publishing = true;
+    try {
+      const result = await exec(env.HC_BIN_PATH?.trim() || "hc", ["label", terminal, `${LABEL_KEY}=${value}`], { timeout: 5000 });
+      if (result.code === 0) published = value;
+    } catch {
+      // Best effort: the next change tries again.
+    } finally {
+      publishing = false;
+      if (publishAgain) {
+        publishAgain = false;
+        void publishLabel();
+      }
+    }
+  }
+
+  // Every change to the tracked PRs or their states draws the strip, so it labels the terminal too.
   function renderWidget(ctx: ExtensionContext | undefined = currentCtx) {
     if (!active || !ctx) return;
+    void publishLabel();
     if (records.length === 0) {
       if (mounted) {
         ctx.ui.setWidget(WIDGET_KEY, undefined);
@@ -549,6 +622,10 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       const branch = branchRes.stdout.trim();
       if (!branch || DEFAULT_BRANCHES.has(branch)) {
         lastCheckedBranch = branch;
+        if (currentKey) {
+          currentKey = undefined;
+          renderWidget();
+        }
         return;
       }
       const t = now();
@@ -557,11 +634,17 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       lastBranchCheckAt = t;
 
       const prRes = await exec("gh", ["pr", "view", "--json", GH_FIELDS], { cwd, timeout: GH_TIMEOUT_MS });
-      if (!active || version !== generation || prRes.code !== 0) return;
-      const parsed = parseGhPrStatus(prRes.stdout);
+      if (!active || version !== generation) return;
+      const parsed = prRes.code === 0 ? parseGhPrStatus(prRes.stdout) : undefined;
       const ref = parsed?.url ? parsePrRef(parsed.url) : undefined;
-      if (!parsed || !ref) return;
-      if (addRefs([ref], { persist: true, initialStatus: parsed })) {
+      // gh's own "no pull requests found" means none is checked out; another
+      // failure (offline, signed out) keeps what it knew.
+      const none = prRes.code !== 0 && /^no pull requests found/i.test((prRes.stderr || prRes.stdout).trim());
+      if (!ref && !none) return;
+      const nextKey = ref?.key;
+      const added = Boolean(parsed && ref && addRefs([ref], { persist: true, initialStatus: parsed }));
+      if (added || nextKey !== currentKey) {
+        currentKey = nextKey;
         renderWidget();
       }
     } catch {
@@ -576,6 +659,7 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     currentCtx = ctx;
     lastCheckedBranch = "";
     lastBranchCheckAt = 0;
+    currentKey = undefined;
     const branch = ctx.sessionManager.getBranch() as unknown as SessionEntryLike[];
     const state = reconstructTracked(branch);
     dismissed = state.dismissed;

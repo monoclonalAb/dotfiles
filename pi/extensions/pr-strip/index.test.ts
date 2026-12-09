@@ -24,12 +24,16 @@ const {
   ACTIVE_TTL_MS,
   ENTRY_TYPE,
   FINAL_TTL_MS,
+  LABEL_KEY,
+  LABEL_MAX_PRS,
+  LABEL_MAX_TITLE,
   PR_NUMBER_COLORS,
   WIDGET_KEY,
   extractPrRefs,
   formatPrStrip,
   isDue,
   isGhPrCreateCommand,
+  labelValue,
   makePrRef,
   parseGhPrStatus,
   parsePrRef,
@@ -300,8 +304,39 @@ describe("formatPrStrip", () => {
   });
 });
 
+describe("labelValue", () => {
+  const record = (number: number, state?: "open" | "draft" | "merged", title?: string): PrRecord => ({
+    ref: makePrRef("Acme", "Web", number),
+    status: state ? { state, checks: "none", review: "none", title } : undefined,
+    fetchedAt: 0,
+    fetching: false,
+  });
+
+  test("lists tracked PRs oldest first with repo, state, title and the checked-out one", () => {
+    const value = labelValue([record(412, "merged", "Fix login"), record(415, "draft", "  Add stack  "), record(416)], "acme/web#415");
+    expect(JSON.parse(value)).toEqual([
+      { repo: "Acme/Web", number: 412, state: "merged", title: "Fix login" },
+      { repo: "Acme/Web", number: 415, state: "draft", title: "Add stack", current: true },
+      { repo: "Acme/Web", number: 416, state: null },
+    ]);
+  });
+
+  test("is empty with nothing tracked, so the label is removed", () => {
+    expect(labelValue([])).toBe("");
+  });
+
+  test("keeps the newest PRs and clips long titles", () => {
+    const many = Array.from({ length: LABEL_MAX_PRS + 5 }, (_, i) => record(i + 1, "open", "x".repeat(LABEL_MAX_TITLE + 40)));
+    const list = JSON.parse(labelValue(many));
+    expect(list).toHaveLength(LABEL_MAX_PRS);
+    expect(list[0].number).toBe(6);
+    expect(list.at(-1).number).toBe(LABEL_MAX_PRS + 5);
+    expect(list[0].title).toHaveLength(LABEL_MAX_TITLE);
+  });
+});
+
 describe("registerPrStrip lifecycle", () => {
-  function createHarness(exec: ExecRunner, branch: SessionEntryLike[] = []) {
+  function createHarness(exec: ExecRunner, branch: SessionEntryLike[] = [], env: Record<string, string> = {}) {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
     const appended: Array<{ type: string; data: unknown }> = [];
@@ -348,6 +383,7 @@ describe("registerPrStrip lifecycle", () => {
       now: () => 10_000,
       hyperlinks: () => false,
       tickMs: 60_000,
+      env,
     });
 
     const renderLine = (width = 120) => widgetFactory?.(tui, plainTheme).render(width)[0];
@@ -437,6 +473,82 @@ describe("registerPrStrip lifecycle", () => {
     await h.commands.get("pr")!.handler("clear", h.ctx);
     expect(h.renderLine()).toBeUndefined();
 
+    h.handlers.get("session_shutdown")?.();
+  });
+
+  test("labels its Herdr app terminal with the PRs and which one is checked out", async () => {
+    let currentBranch = "feat-part-1";
+    const labels: string[] = [];
+    const pr = (number: number, isDraft: boolean, title: string) => JSON.stringify({
+      state: "OPEN", isDraft, title, url: `https://github.com/acme/web/pull/${number}`,
+    });
+    const h = createHarness(async (cmd, args) => {
+      if (cmd === "/opt/hc") {
+        expect(args.slice(0, 2)).toEqual(["label", "t7"]);
+        labels.push(args[2]!);
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd === "git") return { code: 0, stdout: `${currentBranch}\n`, stderr: "" };
+      if (args.includes("https://github.com/acme/web/pull/412")) return { code: 0, stdout: pr(412, false, "Part one"), stderr: "" };
+      if (args.includes("https://github.com/acme/web/pull/415")) return { code: 0, stdout: pr(415, true, "Part two"), stderr: "" };
+      if (currentBranch === "feat-part-1") return { code: 0, stdout: pr(412, false, "Part one"), stderr: "" };
+      if (currentBranch === "feat-part-2") return { code: 0, stdout: pr(415, true, "Part two"), stderr: "" };
+      return { code: 1, stdout: "", stderr: `no pull requests found for branch "${currentBranch}"` };
+    }, [], { HC_TERMINAL_ID: "t7", HC_BIN_PATH: "/opt/hc" });
+    const last = () => {
+      const value = labels.at(-1)!;
+      expect(value.startsWith(`${LABEL_KEY}=`)).toBe(true);
+      const json = value.slice(LABEL_KEY.length + 1);
+      return json ? JSON.parse(json) : [];
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+    const bash = async (id: string, command: string, text = "") => {
+      h.handlers.get("tool_execution_start")?.({ toolCallId: id, toolName: "bash", args: { command } }, h.ctx);
+      h.handlers.get("tool_execution_end")?.({ toolCallId: id, toolName: "bash", isError: false, result: { content: [{ type: "text", text }] } }, h.ctx);
+      await settle();
+    };
+
+    h.handlers.get("session_start")?.({}, h.ctx);
+    await settle();
+    expect(last()).toEqual([{ repo: "acme/web", number: 412, state: "open", title: "Part one", current: true }]);
+
+    // A stacked PR on a new branch: both listed, the new one checked out.
+    currentBranch = "feat-part-2";
+    await bash("t1", "gh pr create --draft --base feat-part-1", "https://github.com/acme/web/pull/415\n");
+    await settle();
+    expect(last().map((p: { number: number; current?: true }) => [p.number, Boolean(p.current)])).toEqual([[412, false], [415, true]]);
+
+    // A branch with no PR yet: nothing is checked out.
+    currentBranch = "feat-part-3";
+    await bash("t2", "git switch -c feat-part-3");
+    expect(last().some((p: { current?: true }) => p.current)).toBe(false);
+
+    // Unchanged lists are not written again; quitting leaves the label for a parked Pi.
+    const written = labels.length;
+    await bash("t3", "git push -u origin HEAD");
+    h.handlers.get("session_shutdown")?.();
+    await settle();
+    expect(labels).toHaveLength(written);
+
+    // A new conversation in the same terminal clears it.
+    currentBranch = "main";
+    h.handlers.get("session_start")?.({}, h.ctx);
+    await settle();
+    expect(labels.at(-1)).toBe(`${LABEL_KEY}=`);
+    h.handlers.get("session_shutdown")?.();
+  });
+
+  test("writes no label outside the Herdr app", async () => {
+    const calls: string[] = [];
+    const h = createHarness(async (cmd) => {
+      calls.push(cmd);
+      if (cmd === "git") return { code: 0, stdout: "feat\n", stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/web/pull/9" }), stderr: "" };
+    });
+    h.handlers.get("session_start")?.({}, h.ctx);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.renderLine()).toBe(" PRs  #9 open");
+    expect(calls.filter((c) => c !== "git" && c !== "gh")).toEqual([]);
     h.handlers.get("session_shutdown")?.();
   });
 });
