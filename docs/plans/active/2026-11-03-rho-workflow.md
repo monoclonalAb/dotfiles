@@ -291,8 +291,9 @@ without the interactive interface.
 - **A clock and a problem log for unattended runs** (owner, 2026-12-09),
   after Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/):
   an agent paces itself well when it can see the time it has, and reports from
-  unattended runs show harness problems nobody else sees. "I'm away" writes the
-  start and return times to its decision log and checks the clock; every `/rho`
+  unattended runs show harness problems nobody else sees. Told when the owner is
+  back, "I'm away" writes the start and return times to its decision log and
+  checks the clock; every `/rho`
   task notes setup problems in `~/.local/share/rho/problems.tsv`, beside the
   ledger.
 - **Property tests only where a generator exists** (2026-11-17): the blog

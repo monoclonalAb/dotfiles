@@ -245,8 +245,8 @@ When I say I'm away, going to bed, or "until done":
   without saying why, an instruction here or in a guide that is wrong), add one
   tab-separated line to `~/.local/share/rho/problems.tsv` (create it): date,
   repo, what happened, and what you did instead. Then carry on with whatever it
-  doesn't block. I read the file to fix the setup; when I'm away it is the only
-  place I'll see the problem.
+  doesn't block. I read the file to fix the setup, including problems from runs
+  nobody watched.
 
 ## Merge rule
 
