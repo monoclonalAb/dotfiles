@@ -291,10 +291,10 @@ export default class Worktree extends View {
     // Wait for the Space's programs to stop writing.
     const deadline = Date.now() + 10_000;
     while (terminals().some((t) => t.state === "live" && closing.includes(t.address))) {
-      if (Date.now() >= deadline) return fail("Its terminals hadn't stopped 10 s after its Space closed. C-a g opens it again.");
+      if (Date.now() >= deadline) return fail("Its terminals hadn't stopped 10 s after its Space closed. C-a g in its repository opens it again.");
       await cx.sleep(50);
     }
-    const r = await git(main, ["worktree", "remove", ...(force ? ["--force"] : []), top], on, 600_000);
+    const r = await git(main, ["worktree", "remove", ...(force ? ["--force"] : []), top], on, 600_000).catch((e) => ({ ok: false, err: String(e) }));
     if (!r.ok) fail(r.err || "git worktree remove failed.");
   }
 
