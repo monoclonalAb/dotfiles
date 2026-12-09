@@ -269,7 +269,7 @@ export default class Worktree extends View {
     // Closing the space queues the kills. The status bar's copy waits for them, then deletes.
     run(`worktree-dialog.remove:${JSON.stringify({
       main: this.repo.main, top: this.repo.top, on: this.on ?? null, force: this.dirty || mods.length > 0,
-      terminals: [...(this.closingTerminals ?? [])], shown: tilde(this.repo.top, this.userHome),
+      terminals: [...(this.closingTerminals ?? [])],
     })}`);
     return "";
   }
@@ -285,12 +285,13 @@ export default class Worktree extends View {
     });
   }
 
-  async finish({ main, top, on, force, terminals: closing, shown }, cx) {
-    const fail = (why) => notify({ title: "Worktree not removed", body: `${shown} stays; C-a g opens it again. ${why}`, level: "error" });
+  async finish({ main, top, on, force, terminals: closing }, cx) {
+    // A toast shows one line of its body: the title names the worktree.
+    const fail = (why) => notify({ title: `Worktree ${top.split("/").at(-1)} not removed`, body: why, level: "error" });
     // Wait for the Space's programs to stop writing.
     const deadline = Date.now() + 10_000;
     while (terminals().some((t) => t.state === "live" && closing.includes(t.address))) {
-      if (Date.now() >= deadline) return fail("Its terminals hadn't stopped 10 s after its Space closed.");
+      if (Date.now() >= deadline) return fail("Its terminals hadn't stopped 10 s after its Space closed. C-a g opens it again.");
       await cx.sleep(50);
     }
     const r = await git(main, ["worktree", "remove", ...(force ? ["--force"] : []), top], on, 600_000);

@@ -557,7 +557,9 @@ of the Space you work in. Example:
    changes, and says the branch stays.
 2. 14:00:05: you press `Enter`. The dialog and the Space close at once.
 3. About two seconds later the folder is gone. Nothing shows unless that fails;
-   then a toast says the folder stays, why, and that `C-a g` opens it again.
+   then a toast names the worktree and gives git's reason. A failed
+   `git worktree remove` can leave part of the folder behind, no longer a
+   worktree.
 
 - The dialog is [`worktree-dialog`](../herdr-app/mods/worktree-dialog/main.js),
   a copy of the app's own (its `mod.json` says which version), because the app
