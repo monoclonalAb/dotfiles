@@ -214,8 +214,32 @@ without the interactive interface.
       one to the project by reading `rho-verify.md`: a command beside the
       existing ones, a safe mode in the code and a line in the project's guide.
 - [x] Fan-out checklist (owner, 2026-12-08): `pi/prompts/rho/fanout.md`,
-      named in `rho.md` and in `plan.md`'s hand-over step. Not yet used on a
-      real run.
+      named in `rho.md` and in `plan.md`'s hand-over step. First real run on
+      8 Dec (four workers).
+- [x] Fan-outs in the Herdr sidebar (owner, 2026-12-09): workers' Spaces hang
+      under the coordinator's conversation, folded by default, showing only
+      workers in `needs-you` or `blocked` (`herdr-app/mods/spaces-tree`,
+      `fanOut`). The coordinator labels each worker's terminal with
+      `rho.coordinator` and `rho.status` (its status file), and the sidebar
+      reads the state from that file.
+- [x] Fixes after the first run (owner, 2026-12-09): five of its nine workers
+      were missing from the dropdown. The coordinator had copied the worker
+      rules at the start of the run and never reread `fanout.md`, so it set no
+      labels; no worker set `rho.state` either, though all nine kept their
+      status files current. Asked to nest the workers, it also edited
+      `fanout.md` to start them as tabs of its own Space (two were). Now:
+      `fanout.md` starts, labels and assigns a worker in one block, back to one
+      Space per worker, and has the coordinator reread the checklist before
+      later workers; the sidebar reads states from the status files and also
+      nests workers in tabs of the coordinator's Space. The coordinator's
+      "tell me when a worker needs me or finishes" rule, which the owner asked
+      it for, stays.
+- [x] No To review for fan-out workers (owner, 2026-12-09): the sidebar
+      publishes the workers and their status files' states
+      (`spaces-tree.fanout`); `next-agent` leaves a worker's finished turn out
+      of To review and counts `needs-you` or `blocked` as Needs you, and
+      `toast-filter` drops a worker's "Pi finished" note. The alert sound is
+      the app's and still plays.
 - [x] Decisions in the review brief (owner, 2026-12-09), from Zed's
       [Delta](https://zed.dev/blog/delta-public-beta), where review keeps the
       agent's conversation: step 6's brief now lists the decisions behind the
@@ -474,6 +498,68 @@ All on 2026-11-03, from `~/dotfiles` unless noted.
   a dialog, `--match-head-commit`, merge order, the inbox read each turn and
   notes to workers not yet started.
 - Not run: a real fan-out (it starts Spaces and Pi conversations).
+
+2026-12-09, fan-outs in the sidebar:
+
+- `node --test lib/herdr-app-mods/*.test.mjs` passed, 236 tests, five of
+  them new: `fanOut`, and the Space order `ordered()` publishes. Breaking the
+  fold rule, the indent, the last-row marker, the repository fold, attention
+  below a worker, the environment check, the published order or the
+  coordinator shown with a focused worker each failed one of them.
+- Two read-only review rounds with the other model family found 5 and 3
+  points. Kept as a code comment: the guide line starts below any other
+  conversation in the coordinator's Space. Dropped: a focused worker from the
+  other environment hangs under its coordinator, as the tree shows the focused
+  Space in either environment. The rest were fixed; no round read the second
+  round's fixes.
+- `herdr-app check` on the linked mod passed and `herdr-app status` showed no
+  errors after `touch -h`.
+- Live, on the 8 Dec run: after labelling its four workers with their
+  coordinator, all `ready`, the sidebar's shown conversations
+  (`spaces-tree.agents`) left the four out and kept the coordinator. Labelling
+  one `rho.state=needs-you` added it right after the coordinator; removing the
+  label hid it again.
+- Not checked: how it looks (indent, line, chevron). `herdr-app do
+  pane-keys.panel:sidebar` did not open the panel for a screenshot, and the
+  drawer opens only with the pointer.
+
+2026-12-09, after the first run:
+
+- `node --test lib/herdr-app-mods/*.test.mjs` passed, 240 tests. Breaking the
+  tab workers' fold, the file over a stale label, the tab line's end, tab
+  workers' recognition, another computer's ids, a nested tab worker's parent or
+  the shortcuts' order each failed one.
+- A third read-only review round (other model family) found 4 points, all
+  fixed: ids on another computer (`mini/t7`), the shell block passing on an
+  empty coordinator or a failed label, the numbered shortcuts not following
+  the drawn order, and a tab worker's own worker escaping the fold. No round
+  read these fixes.
+- The shell block in `fanout.md`, run with fake `herdr-app` and `hc`: with no
+  `HC_TERMINAL_ID` it stopped before making anything; with `hc label` failing
+  it skipped the environment and exited 3; otherwise it ran all three steps.
+- `herdr-app check` passed and `herdr-app status` showed no errors.
+- The run's nine workers labelled by hand with `rho.coordinator` and
+  `rho.status`. With the owner in Personal, the Work tree is not drawn, so
+  the mod's `fanOut` and `tuck` ran in Node on the live Spaces, labels and
+  status files: folded, the coordinator counted nine workers and none showed
+  (all `ready`); open, the two tab workers and seven worker Spaces hung under
+  it, and no worker was left among the other worktrees.
+- Not checked: the drawing, and the 5-second status read inside the app.
+
+2026-12-09, no To review for workers:
+
+- `node --test lib/herdr-app-mods/*.test.mjs` passed, 243 tests; breaking
+  each new rule (finished workers, needs-you, worker toasts, a closed
+  coordinator's workers) failed one.
+- `herdr-app check` passed for `spaces-tree`, `next-agent` and `toast-filter`,
+  with no errors after the reload.
+- Live: before the reload, four of the run's workers had the To review dot;
+  after it, all nine were idle, and `spaces-tree.fanout` listed the nine as
+  `ready`, read from their status files inside the app (so the 5-second read
+  works). Pointing one worker at a throwaway status file saying `needs-you`
+  made its dot `blocked`; pointing it back made it idle.
+- Not checked: a worker's "Pi finished" note being dropped (needs a real
+  finish while you look away), and the drawing.
 
 2026-12-09, decisions in the review brief:
 

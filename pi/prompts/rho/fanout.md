@@ -25,20 +25,32 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
    path to `run.md`, whether I'm away, and the worker rules below with your
    terminal and the run folder filled in. An audit's brief is the PR link,
    whether I'm away and the worker rules.
-4. Start each worker in a worktree and Herdr Space made as the Herdr section of
-   `~/.pi/agent/AGENTS.md` says, in the same environment as the repo's Space.
-   Use the piece's branch if one exists, else a new one from the base
-   (`git worktree add -b <branch> <path> <base>`). Give Pi the task:
-   `herdr-app do space.new --name "<short name>" --folder <worktree> --argv '["pi"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false`.
-   An audit needs no worktree (`/rho` makes one under `/tmp`): use the repo's
-   checkout. Run at most six workers at once unless I say more.
+4. Start each worker in its own worktree and Herdr Space, made as the Herdr
+   section of `~/.pi/agent/AGENTS.md` says. Use the piece's branch if one
+   exists, else a new one from the base
+   (`git worktree add -b <branch> <path> <base>`). Then, in one go, start Pi
+   with the task, label the worker's terminal and put its Space in the same
+   environment as the repo's:
+
+   ```sh
+   : "${HC_TERMINAL_ID:?run this from the coordinator conversation}"
+   out=$(herdr-app do space.new --name "<short name>" --folder "<worktree>" --argv '["pi"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false) &&
+   hc label "$(printf '%s' "$out" | jq -er .terminal)" rho.coordinator="$HC_TERMINAL_ID" rho.status="$HOME/.local/share/rho/fanout/<slug>/<piece>.status.md" &&
+   herdr-app do "spaces-env.assign:$(printf '%s' "$out" | jq -er .space)=<personal|work>" '{}'
+   ```
+
+   The labels hang the worker under your conversation in the sidebar, folded
+   away until its status file says it needs me. Not a tab in your own Space: a
+   worker's own Space shows its branch and pull request. An audit needs no
+   worktree (`/rho` makes one under `/tmp`): use the repo's checkout as the
+   folder. Run at most six workers at once unless I say more.
 5. Check each worker took its task: `hc get <terminal>` shows it working. If
    not, read its screen (`hc read`). Don't answer a dialog yourself: list the
    piece as waiting on me. Once it's clear, send
    `Read ~/.pi/agent/prompts/rho.md and follow it. Task: <one line>. Brief: <brief>`
    (a sent note starts with an `<hc>` tag, so `/rho` in it would not expand).
-   Add each worker's Space and terminal (`herdr-app ls`) to `run.md`. Tell me
-   in a few lines what started, then stop.
+   Add each worker's Space and terminal to `run.md`. Tell me in a few lines
+   what started, then stop.
 
 ## Worker rules (copy into every brief)
 
@@ -47,7 +59,8 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
   `needs-you`, `ready`, `merged` or `blocked`; then the PR link and head
   commit; then at most five plain lines. `ready` means checks and review passed
   and the PR waits for a merge; for an audit, that the verdict and findings are
-  written.
+  written. The sidebar reads this line, so a worker in `needs-you` or
+  `blocked` shows even while its fan-out is folded.
 - When the state changes to anything but `working`, or you change something
   other pieces build on, ring the coordinator with one line:
   `hc send <coordinator> "<piece>: <state>. See <status file>"`. Notes between
@@ -72,11 +85,14 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
 - To tell a worker something (my answer, a merged PR, a changed interface),
   append it to its `<piece>.inbox.md`, then, if the worker has started, ring it
   with `hc send`.
-- Handle what doesn't need me, then reply in one line: tell the pieces that
-  wait on a merged PR to merge main, pass a changed interface to the pieces
-  that use it, and start the next worker when one reaches `ready`, `merged` or
-  `blocked`. When a piece is blocked, tell the pieces that wait on it and bring
-  it to me with what it holds up.
+- When a worker reaches `needs-you`, `blocked`, `ready` or `merged`, tell me in
+  this conversation: what finished, or what needs my decision with the options
+  and your pick, and which workers you started next. Handle what doesn't need
+  me (tell the pieces that wait on a merged PR to merge main, pass a changed
+  interface to the pieces that use it, start the next worker), then say so in
+  one line.
+- Before starting a later worker, read this checklist again: it may have
+  changed since the run began.
 - On status, answer in this order: what needs me (each one question with the
   options and your pick), what is ready and its merge order, then one line per
   running worker. Send my answers on as above.

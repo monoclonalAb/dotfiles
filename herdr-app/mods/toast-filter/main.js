@@ -5,7 +5,9 @@
 //   agent needs you or finished while you looked away;
 // - errors (level "error"): something broke and nothing else says so.
 // Anything else ("Personal · dotfiles", "Marked read", "Resumed Pi") closes
-// at once, unseen. The sound for an alert is separate and still plays.
+// at once, unseen, as does a /rho fan-out worker's "finished" alert: its
+// coordinator conversation reads it and tells you what matters (shared
+// "spaces-tree.fanout"). The sound for an alert is separate and still plays.
 //
 // A kept notification looks like the shipped `toast` mod (copied from
 // Herdr 0.1.17's mods/toast/main.js): click it to run its action (go to the
@@ -13,7 +15,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme } from "herdr";
+import { props, closeOverlay, run, theme, shared } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -23,12 +25,21 @@ const DOT = { error: "blocked", warning: "working", success: "done", info: "acce
 const ALERT = / (needs you|finished)$/;
 export const isAlert = (n) => n?.action?.name === "agent.focus" || ALERT.test(n?.title ?? "");
 
-export const shows = (n) => isAlert(n) || n?.level === "error";
+// A fan-out worker's "finished" alert, unless its status file says it needs
+// you. `fan`: shared "spaces-tree.fanout" (worker address -> state or null).
+export const FANOUT = "spaces-tree.fanout";
+export function workerFinished(n, fan = {}) {
+  if (!isAlert(n) || !/ finished$/.test(n?.title ?? "")) return false;
+  return Object.values(n?.action?.args ?? {}).some((id) => typeof id === "string" && Object.hasOwn(fan, id)
+    && fan[id] !== "needs-you" && fan[id] !== "blocked");
+}
+
+export const shows = (n, fan = {}) => (isAlert(n) || n?.level === "error") && !workerFinished(n, fan);
 
 export default class Toast extends View {
   init() {
     const p = props() ?? {};
-    this.hidden = !shows(p);
+    this.hidden = !shows(p, shared(FANOUT) ?? {});
     if (this.hidden && p.overlay) closeOverlay(p.overlay);
   }
 

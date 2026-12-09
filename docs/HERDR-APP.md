@@ -133,7 +133,9 @@ layout if a file breaks the window.
   its pull request, leaves them out. Only the active environment's Spaces
   on the computer you are on show, plus the one you are in
   ([Switching computers](#switching-computers)). Click a Space's counts (`◆1 ●2`) to fold its
-  conversations, a repository's chevron to fold its worktrees. No Settings or
+  conversations, a repository's chevron to fold its worktrees. A `/rho`
+  fan-out's workers hang under the conversation that started them
+  ([Fan-outs](#fan-outs)). No Settings or
   Add machine buttons at the bottom: `Cmd+,` or `C-a S` opens Settings, where
   Machines adds one. A Pi
   conversation you have not written in yet (`New conversation`) is left out
@@ -166,6 +168,51 @@ layout if a file breaks the window.
 - **Pane headers:** a blocked pane's header is red ("◆ Needs you"), a finished but
   unreviewed one peach ("● To review"), a saved one purple ("■ Saved").
 
+### Fan-outs
+
+A `/rho` fan-out ([`fanout.md`](../pi/prompts/rho/fanout.md)) starts one
+worker conversation per piece of work, each in its own Space. In the sidebar,
+those Spaces hang under the conversation that started them (the coordinator),
+one step further in, with a thin line back to it. The coordinator's row shows
+how many workers it has and a chevron.
+
+1. 10:00: the coordinator starts four workers. Its row ends `4 ›`, and no
+   worker shows: a fan-out starts folded.
+2. 11:30: one worker needs your decision. Its Space appears under the
+   coordinator.
+3. 11:40: you answer, and the worker goes back to work. Its Space folds away.
+4. Click the chevron to see every worker, whatever its state; click it again
+   to fold.
+
+Folded, a worker shows only when its state is `needs-you` or `blocked`, its
+conversation is blocked (◆), or you are in it. Finished and running workers
+stay out of the tree.
+
+A worker reports to its coordinator, and the coordinator tells you what
+matters, so a worker's finished turn is never ● To review: not in the band at
+the top, the status bar counts, `C-a u`, its dot or its pane header, and its
+"Pi finished" note is dropped (the sound still plays). A worker whose status
+file says `needs-you` or `blocked` counts as ◆ Needs you everywhere instead, and
+its note shows. Running workers still show under Running in the band. The
+sidebar publishes the workers and their states (`spaces-tree.fanout`);
+`next-agent` and `toast-filter` read them.
+
+As it starts each worker, the coordinator puts two labels on the worker's
+terminal: `rho.coordinator=<its own terminal>` makes the link, and
+`rho.status=<the worker's status file>` names the file whose `state:` line the
+sidebar reads every 5 seconds. The workers keep that file up to date anyway, so
+they label nothing themselves; a `rho.state` label still counts when the file
+says nothing. A worker started as a tab in the coordinator's own Space hangs
+under the coordinator there, and while folded it is left out of that Space's
+counts. A worker whose coordinator is in the other environment, or gone, stays
+in its usual place, as does a worker in a repository's main checkout with
+worktrees under it. Both copies of the sidebar share which fan-outs are open
+(`spaces-tree.folds`).
+
+To link a run started before these labels, label each worker by hand, for
+example `hc label t21h rho.coordinator=t1z9
+rho.status=$HOME/.local/share/rho/fanout/<run>/<piece>.status.md`.
+
 ### Notifications
 
 The notes in the bottom-right corner show only conversation alerts and errors.
@@ -178,7 +225,8 @@ Example:
 3. 10:07: `C-a t` cannot open its popup. A red "Popup failed" note shows.
 
 Everything else is dropped: Space switches, `C-a m`'s "Saved until you reply", "Resumed
-Pi", the app's own info notes. The `toast-filter` mod does this; the layout's
+Pi", the app's own info notes, and a fan-out worker's "Pi finished"
+([Fan-outs](#fan-outs)). The `toast-filter` mod does this; the layout's
 `toast` field hands it every note, the app's and every mod's. Kept notes look like
 the app's own (`toast` mod, copied from 0.1.17). The alert sounds are separate and
 still play (Settings → Alerts). [Review mode](#review-mode) uses the same

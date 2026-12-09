@@ -13,6 +13,11 @@
 // Publishes shared("next-agent.dots") = { address: "blocked" | "review" |
 // "saved" | "working" | "idle" } for the Spaces tree and pane headers.
 //
+// A /rho fan-out's workers (shared "spaces-tree.fanout", with the state each
+// one's status file names) report to their coordinator conversation, which
+// tells you what matters: a worker's finished turn is not To review, and one
+// whose status file says it needs you counts as blocked (fanBucket).
+//
 // To review and Saved are the same in every Herdr app that shows a conversation
 // (this Mac's, and another Mac's own app): what you read or save is written as
 // labels on the conversation's terminal, which every app reads (see Shared marks).
@@ -117,6 +122,17 @@ export function bucket(status, entry) {
   if (status === "blocked") return "blocked";
   if ((status === "done" || status === "idle") && entry?.unread === true) return entry.raised ?? "done";
   return null;
+}
+
+// A fan-out worker's bucket. `state`: what its status file names, null if
+// nothing; undefined: not a worker. Saved and blocked stay; needs-you or
+// blocked in its file counts as blocked; a finished turn is its coordinator's
+// to read, not To review.
+export const FANOUT = "spaces-tree.fanout";
+export function fanBucket(b, state) {
+  if (state === undefined || b === "saved" || b === "blocked") return b;
+  if (state === "needs-you" || state === "blocked") return "blocked";
+  return b === "done" ? null : b;
 }
 
 // What the tree and pane headers show: blocked, review, saved, working or idle.
@@ -325,6 +341,7 @@ export default class NextAgent extends View {
     const ledger = {};
     const dots = {};
     const buckets = {};
+    const fan = shared(FANOUT) ?? {};
     let seeded = false;
     for (const a of list) {
       const t = byAddress.get(a.address);
@@ -346,7 +363,7 @@ export default class NextAgent extends View {
         m = this.marks(a.address, t);
       }
       const fromLabels = sharedBucket(a.status, m);
-      buckets[a.address] = fromLabels === undefined ? bucket(a.status, entry) : fromLabels;
+      buckets[a.address] = fanBucket(fromLabels === undefined ? bucket(a.status, entry) : fromLabels, fan[a.address]);
       dots[a.address] = dot(a.status, buckets[a.address]);
     }
     // Keep entries of terminals that are only briefly missing (a restart lists

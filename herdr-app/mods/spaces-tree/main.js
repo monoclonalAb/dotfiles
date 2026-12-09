@@ -44,6 +44,12 @@
 // - Review Spaces (bin/review, C-a R: a terminal labelled review.pr) leave the
 //   tree for a Reviews section pinned at the bottom: one row per pull request
 //   with its state icon, repository and dot; merged and closed ones dim.
+// - A /rho fan-out's worker Spaces hang under the coordinator conversation that
+//   started them, one step further in, with a line back to it, as do workers
+//   in tabs of the coordinator's own Space (fanOut, tuck; the rho.coordinator
+//   and rho.status labels, the state read from the worker's status file). The
+//   coordinator's row counts its workers; its chevron opens the fan-out. Shut,
+//   as it starts, it shows only the workers that need me.
 // - A drawer: the eric layout also floats this mod over the right edge, hidden
 //   until the pointer rests at the window's right edge. C-a b pins it in the
 //   right-hand panel instead (see Drawer below).
@@ -51,13 +57,14 @@
 //   the picker) scrolls the tree just enough to show its row, and keeps it
 //   in view until you scroll the list yourself (follow).
 //
-// Publishes shared "spaces-tree.order" (every Space in tree order, reviews last) and
+// Publishes shared "spaces-tree.fanout" (fan-out workers and their states; see
+// fanWorkers), "spaces-tree.order" (every Space in tree order, reviews last) and
 // "spaces-tree.agents" (shown conversations in tree order), and sets the
 // agent.next / agent.prev order to the conversations it shows.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, placement, nextCommand, notify, appHome, readTextFile, writeTextFile } from "herdr";
+import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, placement, nextCommand, notify, appHome, home, readTextFile, writeTextFile } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Pure helpers for the tree below: pull-request lookups (the rules of
@@ -334,6 +341,169 @@ export function activityGroups(items) {
     running,
     counts: { blocked: blocked.length, review: review.length, saved: saved.length, running: running.length },
   };
+}
+
+// Fan-outs (pi/prompts/rho/fanout.md): a /rho coordinator conversation starts
+// worker conversations, each in its own Space. The coordinator labels each
+// worker's terminal with its own address (FANOUT_LABEL) and the worker's status
+// file (FANOUT_STATUS), whose `state:` line the sidebar reads (statusState); a
+// worker may also label its state itself (FANOUT_STATE). The workers' Spaces
+// hang under the coordinator's conversation, one step further in; a worker
+// started as a tab in the coordinator's own Space hangs under it there.
+// Shut, as a fan-out starts, it shows only the workers that need me.
+export const FANOUT_LABEL = "rho.coordinator";
+export const FANOUT_STATUS = "rho.status";
+export const FANOUT_STATE = "rho.state";
+export const FANOUT_ATTENTION = ["needs-you", "blocked"];
+
+// A label's terminal or Space id (`t7`, `sp3`), as the app knows it: on another
+// computer the app puts the machine in front (`mini/t7`), and the labels, set
+// there, leave it out. `address`: the labelled terminal's, as the app knows it.
+export function sameMachine(address, id) {
+  const at = address.lastIndexOf("/");
+  return id && !id.includes("/") && at > 0 ? `${address.slice(0, at)}/${id}` : id;
+}
+
+// Every fan-out worker whose coordinator conversation is still there, in both
+// environments, with the state its status file names (else its label's, else
+// null): published as "spaces-tree.fanout", so next-agent leaves a worker's
+// finished turns out of To review and counts one that needs me as Needs you,
+// and toast-filter drops its "finished" notes.
+export function fanWorkers(agents, labels = {}, states = {}) {
+  const live = new Set(agents.map((a) => a.address));
+  const out = {};
+  for (const a of agents) {
+    const c = sameMachine(a.address, labels[a.address]?.[FANOUT_LABEL]);
+    if (c && c !== a.address && live.has(c)) out[a.address] = states[a.address] ?? labels[a.address]?.[FANOUT_STATE] ?? null;
+  }
+  return out;
+}
+
+// The state a status file names on its `state:` line, else null.
+export function statusState(text) {
+  const m = /^\s*state:\s*`?([a-z-]+)/im.exec(text ?? "");
+  return m ? m[1].toLowerCase() : null;
+}
+
+// Where a row's conversations start, in px from the list's edge: under its
+// branch icon for a worktree or a worker, else just in from the Space's name.
+export const convIndent = (r) => (r.fanout ? r.fanout.icon + 22 : r.tree ? 44 : 22);
+
+// `rows` (nest's) with each worker's Space moved to just after its
+// coordinator's, with `fanout`: { coordinator, depth, icon (its icon's x, under
+// the coordinator conversation's title), sameRepo, last (the last one shown) }.
+// A worker shows while its fan-out is open (`open`: coordinator addresses),
+// when it or a worker under it needs me (FANOUT_ATTENTION, or a blocked dot) or
+// is the shown Space; else it stays listed, hidden, so folding slides it shut.
+// A worker whose coordinator is not listed, whose Space heads its repository's
+// worktrees, or for which `together(coordinator's row, its row)` is false
+// stays where it was. `agents`: [{ address, space, focused }]; `labels`:
+// address -> its terminal's labels; `dots`: address -> dot; `states`: address ->
+// its status file's state. `fans`: coordinator address -> { workers, shown,
+// spaced (Space workers shown) }; `tucked`: a worker in its coordinator's own
+// Space -> { coordinator, hidden }.
+export function fanOut(rows, { agents = [], labels = {}, dots = {}, states = {}, open = new Set(), together = () => true } = {}) {
+  const spaceOf = new Map(agents.map((a) => [a.address, a.space]));
+  const listed = new Map(rows.map((r) => [r.w.id, r]));
+  const coordinatorOf = new Map(); // worker Space -> coordinator address
+  const tucked = {};
+  const fans = {};
+  const fanOf = (c) => (fans[c] ??= { workers: 0, shown: 0, spaced: 0 });
+  const asks = (a) => FANOUT_ATTENTION.includes(states[a.address] ?? labels[a.address]?.[FANOUT_STATE]) || dots[a.address] === "blocked";
+  for (const a of agents) {
+    const c = sameMachine(a.address, labels[a.address]?.[FANOUT_LABEL]);
+    const home = c && c !== a.address ? spaceOf.get(c) : null;
+    if (home && home === a.space && listed.has(home)) {
+      const hidden = !a.focused && !asks(a) && !open.has(c);
+      tucked[a.address] = { coordinator: c, hidden };
+      fanOf(c).workers += 1;
+      if (!hidden) fanOf(c).shown += 1;
+    } else if (home && listed.has(home) && listed.has(a.space) && !coordinatorOf.has(a.space)
+      && together(listed.get(home), listed.get(a.space))) coordinatorOf.set(a.space, c);
+  }
+  const moves = (r) => coordinatorOf.has(r.w.id) && !(r.kids > 0);
+  const workersOf = new Map(); // coordinator's Space -> its workers' rows, in order
+  const movedOut = new Map(); // repository -> worktrees moved away from under it
+  for (const r of rows) {
+    if (!moves(r)) continue;
+    const home = spaceOf.get(coordinatorOf.get(r.w.id));
+    workersOf.set(home, [...(workersOf.get(home) ?? []), r]);
+    if (r.tree && r.g?.repo) movedOut.set(r.g.repo, (movedOut.get(r.g.repo) ?? 0) + 1);
+  }
+  const needs = (w) => agents.some((a) => a.space === w.id && asks(a));
+  // Whether `test` holds for a worker or any worker under it.
+  const any = (r, test, seen = new Set()) => {
+    if (seen.has(r.w.id)) return false;
+    seen.add(r.w.id);
+    return test(r) || (workersOf.get(r.w.id) ?? []).some((k) => any(k, test, seen));
+  };
+  const shown = (r) => Boolean(r.w.active);
+  const wanted = (r) => shown(r) || needs(r.w);
+  const out = [];
+  const done = new Set();
+  // `buried`: under a Space a folded repository hides (nest).
+  const emit = (r, depth, buried) => {
+    if (done.has(r.w.id)) return;
+    done.add(r.w.id);
+    // A repository's chevron counts only the worktrees still under it.
+    const at = out.push(!r.tree && r.kids > 0 && movedOut.has(r.g?.repo) ? { ...r, kids: r.kids - movedOut.get(r.g.repo) } : r) - 1;
+    const placed = [];
+    for (const k of workersOf.get(r.w.id) ?? []) {
+      if (done.has(k.w.id)) continue;
+      const c = coordinatorOf.get(k.w.id);
+      // A folded repository hides its fan-outs as it hides its worktrees, but
+      // for the shown Space. Else a worker shows while its fan-out is open, or
+      // when it or a worker under it needs me or is the shown Space.
+      const hidden = buried ? !any(k, shown) : !any(k, wanted) && (Boolean(r.hidden) || !open.has(c));
+      const row = { ...k, hidden, fanout: { coordinator: c, depth, icon: convIndent(r) + 19, sameRepo: Boolean(k.g?.repo && k.g.repo === r.g?.repo), last: false } };
+      const fan = fanOf(c);
+      fan.workers += 1;
+      if (!hidden) {
+        fan.shown += 1;
+        fan.spaced += 1;
+      }
+      placed.push(row);
+      emit(row, depth + 1, buried);
+    }
+    const last = placed.filter((x) => !x.hidden).pop();
+    if (last) last.fanout.last = true;
+    // The shown Space under a folded repository's coordinator: the coordinator shows too.
+    if (last && out[at].hidden) out[at] = { ...out[at], hidden: false };
+  };
+  for (const r of rows) if (!moves(r)) emit(r, 1, Boolean(r.hidden));
+  // Coordinators of each other's workers: listed last, unmoved.
+  for (const r of rows) emit(r, 1, Boolean(r.hidden));
+  return { rows: out, fans, tucked };
+}
+
+// A Space's rows (byTab's) with each worker that is a tab of its coordinator's
+// Space moved to just after the coordinator's row, and its own workers after
+// it, as `worker`: { hidden, last, depth }. A worker shows when one of its own
+// does. The last one shown under a coordinator closes its line, unless worker
+// Spaces follow (`fans`' `spaced`). `tucked`: fanOut's.
+export function tuck(rows, tucked = {}, fans = {}) {
+  const of = (x) => (x.agent ? tucked[x.agent.address] : undefined);
+  const out = [];
+  const placed = new Set();
+  // `x`'s workers after it, each followed by its own; whether any of them shows.
+  const under = (x, depth) => {
+    const mine = rows.filter((y) => of(y)?.coordinator === x.agent.address && !placed.has(y.agent.address))
+      .map((y) => ({ ...y, worker: { hidden: of(y).hidden, last: false, depth } }));
+    for (const y of mine) placed.add(y.agent.address);
+    for (const y of mine) {
+      out.push(y);
+      if (under(y, depth + 1)) y.worker.hidden = false;
+    }
+    const shown = mine.filter((y) => !y.worker.hidden);
+    if (shown.length && !fans[x.agent.address]?.spaced) shown[shown.length - 1].worker.last = true;
+    return shown.length > 0;
+  };
+  for (const x of rows) {
+    if (of(x)) continue;
+    out.push(x);
+    if (x.agent) under(x, 1);
+  }
+  return [...out, ...rows.filter((x) => of(x) && !placed.has(x.agent.address))];
 }
 
 // --- The mod ------------------------------------------------------------------
@@ -639,6 +809,8 @@ export default class SpacesTree extends View {
     // Where the pointer is, for the drawer: a cheap read, redrawing only to open or shut it.
     cx.timer.every(50, (cx) => this.pointer(cx));
     cx.timer.every(10000, (cx) => { if (this.awake) this.refreshPrs(cx); });
+    // Fan-out workers' states, from their status files (readStatuses).
+    cx.timer.every(5000, (cx) => { if (this.awake) this.readStatuses(cx); });
     cx.timer.every(30000, (cx) => { if (this.awake && this.hasActivity) cx.notify(); });
     this.icons = false;
     cx.spawn(async (cx) => {
@@ -754,6 +926,33 @@ export default class SpacesTree extends View {
     this.refreshMachines(cx);
   }
 
+  // Each fan-out worker's state, from the `state:` line of the status file its
+  // coordinator named (FANOUT_STATUS): what the workers keep up to date anyway.
+  // A file on another computer is read there; `~/` is this computer's home.
+  readStatuses(cx) {
+    if (this.readingStatuses) return;
+    const where = new Map(spaces().map((s) => [s.id, s.machine ?? null]));
+    const files = (this.terminalList ?? terminals()).filter((x) => x.labels?.[FANOUT_STATUS])
+      .map((x) => ({ address: x.address, path: x.labels[FANOUT_STATUS], on: where.get(sameMachine(x.address, x.labels?.["herdr.space"])) ?? null }))
+      .map((f) => (f.on === null ? { ...f, path: f.path.replace(/^~(?=\/)/, home()) } : f));
+    if (!files.length && !Object.keys(this.fanStates ?? {}).length) return;
+    this.readingStatuses = true;
+    cx.spawn(async (cx) => {
+      const states = {};
+      for (const f of files) {
+        try {
+          const state = statusState(await readTextFile(f.path, { on: f.on }));
+          if (state) states[f.address] = state;
+        } catch { /* unreadable now: no state until it is */ }
+      }
+      this.readingStatuses = false;
+      if (!same(states, this.fanStates ?? {})) {
+        this.fanStates = states;
+        cx.notify();
+      }
+    });
+  }
+
   // Folds and conversations' ages as either copy left them in shared state.
   // Before the first fold there, the folds this copy's storage kept.
   adoptShared() {
@@ -764,6 +963,8 @@ export default class SpacesTree extends View {
     this.foldedSpaces = set(folds.spaces);
     this.foldedRepos = set(folds.repos);
     this.foldedActivity = set(folds.activity);
+    // Fan-outs are shut until opened, so this keeps the open ones.
+    this.openFanouts = set(folds.fanouts);
     const since = shared("spaces-tree.since");
     if (since && typeof since === "object" && !Array.isArray(since)) this.since = since;
   }
@@ -790,6 +991,7 @@ export default class SpacesTree extends View {
     const list = (set) => [...(set ?? [])];
     setShared("spaces-tree.folds", {
       machines: list(this.folded), spaces: list(this.foldedSpaces), repos: list(this.foldedRepos), activity: list(this.foldedActivity),
+      fanouts: list(this.openFanouts),
     });
   }
 
@@ -1046,10 +1248,30 @@ export default class SpacesTree extends View {
     const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null })).filter((r) => this.shown.has(r.w.id));
     const env = shared("spaces-env");
     const here = (r) => inView(env, r.w);
-    const { tree, review } = splitReviews(list, reviewsOf(sp, ps, this.terminalList ?? terminals()));
+    const all = this.terminalList ?? terminals();
+    const { tree, review } = splitReviews(list, reviewsOf(sp, ps, all));
+    // Fan-out workers under their coordinator's conversation (fanOut).
+    const fan = {
+      agents: this.agentList ?? this.listed(),
+      labels: Object.fromEntries(all.map((x) => [x.address, x.labels ?? {}])),
+      dots: shared("next-agent.dots") ?? {},
+      states: this.fanStates ?? {},
+      open: this.openFanouts ?? new Set(),
+    };
+    // Every dot as this tree draws it, the app's own status until next-agent's arrive.
+    fan.dots = Object.fromEntries(fan.agents.map((a) => [a.address, this.dotOf(a)]));
+    const shown = fanOut(this.nest(tree.filter(here), true), fan);
+    this.fans = shown.fans;
+    this.tucked = shown.tucked;
+    // Every Space, the shown ones in exactly the tree's order, so what other
+    // mods read (spaces-env's next Space, Mission control) follows the tree.
+    // A worker in another environment than its coordinator stays put.
+    let n = 0;
+    const full = fanOut(this.nest(tree, false), { ...fan, together: (c, w) => here(c) === here(w) }).rows
+      .map((r) => (here(r) ? shown.rows[n++] ?? r : r));
     return {
-      full: [...this.nest(tree, false), ...review],
-      shown: this.nest(tree.filter(here), true),
+      full: [...full, ...review],
+      shown: shown.rows,
       reviews: review.filter(here),
       band: bandRows(env, [...tree, ...review]),
     };
@@ -1077,7 +1299,8 @@ export default class SpacesTree extends View {
   }
 
   move(direction) {
-    const shown = this.ordered().shown.filter((r) => !r.hidden);
+    // Fan-out workers follow their coordinator, so they don't move among worktrees.
+    const shown = this.ordered().shown.filter((r) => !r.hidden && !r.fanout);
     const current = spaces().find((s) => s.active);
     const plan = worktreeMove(shown.map((r) => ({ id: r.w.id, repo: r.g?.repo, nested: Boolean(r.tree) })), current?.id, direction);
     if (plan.message) return notify({ title: plan.message, level: "info", timeout: 2000 });
@@ -1094,6 +1317,7 @@ export default class SpacesTree extends View {
       if (collapsed) return [this.compact(r, t)];
       return [v_flex().id(`space-card-${r.w.id}`).flex_none().relative()
         .child(this.tint(`space-tint-${r.w.id}`, t.selected, r.w.active && !r.hidden))
+        .when(Boolean(r.fanout) && !r.hidden, (el) => el.children(this.fanLines(r, t)))
         .child(this.row(r, t)).children(this.conversations(r, t))];
     };
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
@@ -1294,6 +1518,14 @@ export default class SpacesTree extends View {
 
   agentsOf(w) {
     return (this.agentList ?? this.listed()).filter((a) => a.space === w.id);
+  }
+
+  // A Space's conversations in the order its rows are drawn (byTab, tuck),
+  // without a folded fan-out's workers in tabs of their coordinator's Space.
+  drawnAgents(w) {
+    const ps = this.paneList ?? panes();
+    const rows = byTab(this.agentsOf(w).map((a) => ({ tab: a.tab, pane: a.pane, agent: a })), (w.tabs ?? []).map((x) => x.id), ps.map((p) => p.pane));
+    return tuck(rows, this.tucked, this.fans).filter((x) => !x.worker?.hidden).map((x) => x.agent);
   }
 
   // A Space's Neovim panes, in tab and pane order.
@@ -1539,7 +1771,8 @@ export default class SpacesTree extends View {
 
   // A Space's conversations (and their helpers) and editors, tab by tab (byTab);
   // shut while folded, so folding slides them away.
-  conversations({ w, tree, hidden }, t) {
+  conversations(r, t) {
+    const { w, hidden } = r;
     const open = !hidden && !this.foldedSpaces.has(w.id);
     const list = this.agentsOf(w);
     const editors = this.editorsOf(w);
@@ -1547,14 +1780,14 @@ export default class SpacesTree extends View {
     const ps = this.paneList ?? panes();
     const all = this.terminalList ?? terminals();
     const byAddress = new Map(all.map((x) => [x.address, x]));
-    const indent = tree ? 44 : 22;
+    const indent = convIndent(r);
     const several = (w.tabs ?? []).length > 1;
     const here = focused()?.pane;
-    const rows = byTab([
+    const rows = tuck(byTab([
       ...list.map((a) => ({ tab: a.tab, pane: a.pane, agent: a })),
       ...editors.map((p) => ({ tab: p.tab, pane: p.pane, editor: p })),
-    ], (w.tabs ?? []).map((x) => x.id), ps.map((p) => p.pane));
-    return rows.flatMap(({ agent: a, editor }) => {
+    ], (w.tabs ?? []).map((x) => x.id), ps.map((p) => p.pane)), this.tucked, this.fans);
+    return rows.flatMap(({ agent: a, editor, worker }) => {
       if (editor) return [this.editorRow(editor, w, { indent, several, open, here }, t)];
       const term = byAddress.get(a.address);
       const tab = (w.tabs ?? []).find((x) => x.id === a.tab);
@@ -1564,10 +1797,15 @@ export default class SpacesTree extends View {
         title: a.title, address: a.address, cwd: pane?.cwd, spaceName: w.name, tabName: tab?.name, tabNamed: tab?.named, program: a.program?.name,
       });
       const d = this.dotOf(a);
-      const row = this.grow(h_flex(), `conv-${a.address}`, 24, open)
+      const fan = this.fans?.[a.address];
+      // A worker in its coordinator's Space: one step in, with its line back.
+      const inset = worker ? indent + 19 * worker.depth : indent;
+      const shows = open && !worker?.hidden;
+      const row = this.grow(h_flex(), `conv-${a.address}`, 24, shows)
         .flex_none()
         .relative()
-        .pl(indent)
+        .pl(inset)
+        .when(Boolean(worker) && shows, (el) => el.children(this.workerLines(inset - 13, 12, worker.last, t)))
         .pr(8)
         .gap(7)
         .items_center()
@@ -1580,11 +1818,12 @@ export default class SpacesTree extends View {
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .child(this.mark(t, d, a.address))
         .child(div().flex_1().min_w(0).truncate().text_color(strong || d === "blocked" || d === "review" ? t.foreground : t.muted).child(text))
+        .when(Boolean(fan), (el) => el.child(this.fanFold(a, fan, t)))
         .when(several && Boolean(tab), (el) => el.child(div().flex_none().max_w(70).truncate().text_size(11).text_color(t.dim).child(tab.name)));
       const kids = all.filter((k) => k.parent === a.address && k.state === "live");
-      return [row, ...kids.map((k) => this.grow(h_flex(), `sub-${k.address}`, 22, open)
+      return [row, ...kids.map((k) => this.grow(h_flex(), `sub-${k.address}`, 22, shows)
         .flex_none()
-        .pl(indent + 19)
+        .pl(inset + 19)
         .pr(8)
         .gap(6)
         .items_center()
@@ -1597,6 +1836,52 @@ export default class SpacesTree extends View {
         .child(this.mark(t, fallbackDot(k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status), k.address))
         .child(div().flex_1().min_w(0).truncate().child(k.name || k.template || k.program?.name || k.address)))];
     });
+  }
+
+  // On a coordinator's row: how many workers it has, and a chevron that opens
+  // its fan-out (every worker) or shuts it (only those that need me).
+  fanFold(a, fan, t) {
+    const open = Boolean(this.openFanouts?.has(a.address));
+    return h_flex()
+      .id(`fan-fold-${a.address}`)
+      .flex_none()
+      .h(18)
+      .px(4)
+      .gap(3)
+      .items_center()
+      .rounded(4)
+      .text_size(11)
+      .text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(open ? "Show only the workers that need you" : `Show all ${fan.workers} worker${fan.workers === 1 ? "" : "s"}`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.openFanouts ??= new Set();
+        open ? this.openFanouts.delete(a.address) : this.openFanouts.add(a.address);
+        this.saveFolds();
+        cx.notify();
+      })
+      .child(String(fan.workers))
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11));
+  }
+
+  // A worker's guide back to its coordinator: a line down from under the
+  // coordinator's dot (to the middle of the last worker's row) and a tick
+  // across to the worker's icon. Workers follow the coordinator's whole Space,
+  // so another conversation listed below the coordinator sits above the line.
+  fanLines(r, t) {
+    return this.workerLines(r.fanout.icon - 13, rowHeight({ tree: true }) / 2, r.fanout.last, t);
+  }
+
+  // The line at `x` and the tick at `mid` px down; the last worker's line stops at the tick.
+  workerLines(x, mid, last, t) {
+    const color = fade(t.dim, "66");
+    return [
+      div().absolute().left(x).top(0).w(1).bg(color)
+        .when(last, (el) => el.h(mid)).when(!last, (el) => el.bottom(0)),
+      div().absolute().left(x).top(mid).h(1).w(8).bg(color),
+    ];
   }
 
   // A Neovim pane among its Space's conversations: the logo instead of a dot,
@@ -1624,7 +1909,8 @@ export default class SpacesTree extends View {
 
   // After a Space's name: its conversations' counts (click: fold them).
   counts(w, t) {
-    const list = this.agentsOf(w);
+    // Not a folded fan-out's workers in its coordinator's Space (tuck).
+    const list = this.drawnAgents(w);
     const editors = this.editorsOf(w).length;
     if (!list.length && !editors) return null;
     const dots = list.map((a) => this.dotOf(a));
@@ -1689,7 +1975,8 @@ export default class SpacesTree extends View {
     const on = w.active;
     const pr = g?.linked ? this.prs[w.id]?.pr : null;
     const name = pr ? `#${pr.number} ${pr.title}` : w.name;
-    return this.grow(v_flex(), `space-${w.id}`, rowHeight({ tree }), !r.hidden)
+    const fan = r.fanout;
+    return this.grow(v_flex(), `space-${w.id}`, rowHeight({ tree: tree || fan }), !r.hidden)
       .relative()
       .px(8)
       .flex_none()
@@ -1728,13 +2015,13 @@ export default class SpacesTree extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(14).child(pr
+          .when(Boolean(tree || fan), el => el.pl(fan ? fan.icon - 8 : 14).child(pr
             ? svg(this.icons ? prIcon(pr.state) : "mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t[PR_TONE[pr.state]] ?? t.dim)
             : svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           .child(div().flex_shrink(0).max_w(pr ? 170 : 150).truncate().font_semibold().text_color(t.foreground).child(name))
           .when(r.kids > 0, (el) => el.child(this.repoFold(r, t)))
           .when(Boolean(this.counts(w, t)), (el) => el.child(this.counts(w, t)))
-          .child(g ? this.gitTail(g, tree, w.name, t, pr) : div().flex_1()),
+          .child(g ? this.gitTail(g, fan ? fan.sameRepo : tree, w.name, t, pr) : div().flex_1()),
       );
   }
 
@@ -1802,9 +2089,12 @@ export default class SpacesTree extends View {
     const { full, shown, reviews, band: everywhere } = this.ordered();
     const order = full.map((r) => r.w.id);
     if (!same(order, shared("spaces-tree.order"))) setShared("spaces-tree.order", order);
+    const fanout = fanWorkers(this.agentList, Object.fromEntries(this.terminalList.map((x) => [x.address, x.labels ?? {}])), this.fanStates ?? {});
+    if (!same(fanout, shared("spaces-tree.fanout") ?? {})) setShared("spaces-tree.fanout", fanout);
     // Every conversation of the shown Spaces, folded or not, in tree order
     // (not those of a folded repository's worktrees), then the reviews'.
-    const conversations = [...shown.filter((r) => !r.hidden), ...reviews].flatMap((r) => this.agentsOf(r.w).map((a) => a.address));
+    const conversations = [...shown.filter((r) => !r.hidden), ...reviews]
+      .flatMap((r) => this.drawnAgents(r.w).map((a) => a.address));
     setAgentOrder(conversations);
     if (!same(conversations, shared("spaces-tree.agents"))) setShared("spaces-tree.agents", conversations);
 
