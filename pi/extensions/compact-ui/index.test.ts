@@ -409,11 +409,12 @@ test("a long folder shortens only as far as it must to keep the model beside it"
   const at80 = plainLines(footer.render(80));
   expect(at80).toHaveLength(2);
   expect(at80[0]).toMatch(/^~\/\.h\/w\/r\/task-audit\S*…\S*addresses \(task\/audit\S*…\S*addresses\) +claude-opus-4-5 • high$/);
-  // Too narrow for the model beside it: it moves down, and the folder is shortened, not cut off.
+  // Too narrow for the model beside it: it moves down (with its provider, which fits there), and
+  // the folder is shortened, not cut off.
   const at40 = plainLines(footer.render(40));
   expect(at40.slice(0, 2)).toEqual([
     expect.stringMatching(/^~\/\.h\/w\/r\/task-\S*…\S*sses \(task\S*…\S*sses\)$/),
-    expect.stringMatching(/^ +claude-opus-4-5 • high$/),
+    expect.stringMatching(/^ +\(anthropic\) claude-opus-4-5 • high$/),
   ]);
   for (const width of [8, 20, 40, 80, tight, 200]) {
     expect(footer.render(width).every((line: string) => visibleWidth(line) <= width)).toBe(true);
