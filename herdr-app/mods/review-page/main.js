@@ -380,6 +380,10 @@ export default class ReviewPage extends View {
   // Opens the panel on a subject, with its draft in the box; `carry` keeps
   // the box and moves its draft there (a line made a range).
   select(subject, cx, carry = false) {
+    if (this.bound?.key === subjectKey(subject)) {
+      this.text.focus();
+      return;
+    }
     if (carry && this.bound) {
       setShared(SUBJECT, subject);
       this.bound.key = subjectKey(subject);
@@ -430,6 +434,9 @@ export default class ReviewPage extends View {
         thread: subject.kind === "thread" ? subject.thread : null, body, updated: new Date().toISOString(),
       } };
     }
+    // Shown at once, so the box finds it again before the save is back.
+    const now = this.draftsNow(subject.pr, subject.snapshot) ?? [];
+    setShared(DRAFTS, { pr: subject.pr, snapshot: subject.snapshot, drafts: draftsIn(withDraft(JSON.stringify({ pr: subject.pr, snapshots: { [subject.snapshot]: { drafts: now } } }), subject.pr, subject.snapshot, edit), subject.pr, subject.snapshot) });
     this.save(subject.pr, subject.snapshot, edit, cx);
   }
 

@@ -708,9 +708,10 @@ export default class ReviewNav extends View {
       const snap = shared(SNAPSHOT);
       if (snap?.pr === toggle.pr && snap.snapshot === toggle.snapshot) this.tick(toggle.path, cx);
     }
-    // The comment panel closed: the keyboard comes back to the list.
+    // The comment panel closed: the keyboard comes back to the list, after
+    // this render (the app refuses focus during one).
     const subject = shared(SUBJECT) ?? null;
-    if (this.subject && !subject) this.handle.focus();
+    if (this.subject && !subject) cx.timer.after(0, () => this.handle.focus());
     this.subject = subject;
     // Write the tour, clicked in the middle column.
     const ask = shared(ASK);
