@@ -216,6 +216,17 @@ without the interactive interface.
 - [x] Fan-out checklist (owner, 2026-12-08): `pi/prompts/rho/fanout.md`,
       named in `rho.md` and in `plan.md`'s hand-over step. Not yet used on a
       real run.
+- [x] Decisions in the review brief (owner, 2026-12-09), from Zed's
+      [Delta](https://zed.dev/blog/delta-public-beta), where review keeps the
+      agent's conversation: step 6's brief now lists the decisions behind the
+      change as claims to check, and asks for any part of the diff that neither
+      the goal nor a decision explains (own change: its own PR; someone else's:
+      a nit).
+- [x] `why <file>:<line>` (owner, 2026-12-09), after Delta's Agent Blame:
+      `bin/why` follows a line to its commit, PR, ledger line and the
+      conversation whose edit wrote it. Step 8's ledger line now ends with the
+      conversation's file (`$PI_SESSION_FILE`) and asks for `owner/name` and
+      the PR link.
 - [ ] Step 2 onward. The review found `/rho` in 17 of 234 sessions, one active
       project whose guide names no way to prove a change, and merged PRs a day
       unchanged from the baseline.
@@ -258,6 +269,21 @@ without the interactive interface.
   confused).
 - **Second opinion from the other model family** (`pi-agent -m other`), so
   review never comes from the model that wrote the change.
+- **`why` also searches the sessions, not only the ledger** (2026-12-09): the
+  ledger's 238 lines from before had no conversation column, and work outside
+  `/rho` has no line at all. Searching session files for the PR link and for
+  edits containing the line found the writer for the old lines tried. To keep
+  the same code in another project from counting, an edit must come before
+  the commit, in a folder named after the repository (main checkout, or a
+  Herdr or worktrunk worktree one level below its name) that, if it still
+  exists, holds `.git`. Failed edits and edits that only keep the line as
+  context don't count.
+- **The reviewer gets a decisions list, not the session** (2026-12-09): one
+  line per real choice, written by the author, rather than `$PI_SESSION_FILE`,
+  which is long and full of dead ends. Framed as claims to check so the
+  reviewer doesn't adopt them. The scope ask targets "wrong scope", a common
+  correction in the session review; scope parts skip the rerun and the three
+  questions because they are not bugs.
 - **PR review checklist inline, not a file** (2026-11-17): 11 of 20 `/rho`
   uses in two weeks were reviews, the same reason the first three stay inline.
 - **Verification is built into `/rho` and fitted to each project** (owner,
@@ -448,6 +474,43 @@ All on 2026-11-03, from `~/dotfiles` unless noted.
   a dialog, `--match-head-commit`, merge order, the inbox read each turn and
   notes to workers not yet started.
 - Not run: a real fan-out (it starts Spaces and Pi conversations).
+
+2026-12-09, decisions in the review brief:
+
+- Dry run, `pi-agent -m claude -r` reading the linked `rho.md` with a made-up
+  bug-fix session: its step 6 brief listed three decisions, each with what it
+  ruled out, named the planted rename and dependency bump as unexplained and
+  bound for their own PR, and asked for other unexplained parts.
+- Review of this change with the new brief (`pi-agent -m other -f -r`, GPT):
+  two findings, both fixed. A scope nit could be dropped by "rerun every
+  finding", and `AGENT-TOOLS.md` described a broader check than the prompt.
+  Round 2 found the PR checklist's step 5 still sent every finding through
+  the rerun; it now says each bug finding. No round read that one-word fix.
+- Not run: a real `/rho` task with the new step.
+
+2026-12-09, `why`:
+
+- `PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s lib/rho -p 'test_*.py'`
+  passed, 36 tests (29 new). Breaking each of 35 rules in `bin/why` (among
+  them the time, folder and `.git` checks, failed edits, lines only kept as
+  context, the start-time filter, the PR number's end, the ledger's
+  repository and PR, the template stripped from your words, OMP patch
+  sections) failed at least one.
+- Three read-only review rounds with the other model family (GPT), each with
+  a decisions list: 8, 6 and 3 findings. Fixed: ledger lines for work without
+  a PR, edits to a same-named file, failed edits, lines only kept as context
+  or reindented, newer conversations crowding out the writer, non-Latin
+  lines, Markdown messages taken for templates, `ssh.github.com:443` remotes,
+  and tests for untested rules. Dropped: a hand-typed message starting with a
+  template's exact heading (can't be told apart; mild). No round read the
+  third round's fixes.
+- Real sessions: a line in `pi/prompts/rho.md` from PR #12 led to the
+  17 Nov conversation that wrote it, which neither the ledger nor the PR's
+  mentions named; a line in a work repository led through its ledger line to
+  the worktree conversation and the review-round edit that wrote it; a line
+  committed straight to `main` led through the commit. About a second each,
+  also from another folder and from a worktree.
+- `dotfiles-link check` listed only `~/.local/bin/why` and its test; applied.
 
 ## Risks and recovery
 

@@ -74,6 +74,7 @@ consumer; do not fix generated output or add a second writer.
 | Add an MCP server | `pi/mcp.json`, and `omp/mcp.json` to keep OMP in step | Pi's built-in MCP support; `pi mcp list` connects it, then `/reload` and `/mcp`; OMP `/mcp reload` and `/mcp reauth <name>` |
 | Global skills | `pi/skills/` | `/skill` in Pi; OMP via `skills.customDirectories` in `omp/config.yml` |
 | OMP defaults, tools | `omp/` | Global deployment versus project `.omp/`; consuming task and installed harness, not the model name |
+| Which conversation wrote a line | `bin/why`, step 8 of `pi/prompts/rho.md` (the ledger's conversation column) | `git blame` → PR from the subject's `(#N)` or `gh api` → seventh column of `~/.local/share/rho/ledger.tsv`, plus `rg` over Pi and OMP session files → the last edit that wrote the line before the commit; `lib/rho/test_why.py` with fake `gh` and made-up sessions |
 | PRs waiting for a reviewer | `bin/review-queue`, `pi/prompts/ra.md`, `pi/prompts/rf.md` | `/ra` → `review-queue add` → `~/.local/state/review-queue/queue.json` → `/rf` → `gh pr view` per PR → message on the clipboard (`/rf empty` clears the list); `lib/review-queue/` with fake `gh` |
 | Where agents keep HTML pages | `bin/artifact`, the `HTML artifacts` section of `pi/AGENTS.md` | Store in `~/Desktop/artifacts/` (outside the repository) → `artifact list`; `lib/artifact/` with a temporary store |
 | Workspace repository index for agents | `lib/workspace-context-mcp/README.md` | Launcher → stdio MCP; Node suite, then `workspace-context-mcp doctor` |

@@ -210,7 +210,11 @@ restates the goal, writes a done check that can fail, follows a short checklist
 [`pi/prompts/rho/`](../pi/prompts/rho/), refactor, speed or a measured number,
 multi-PR plan, and fan-out), proves the result on real data,
 gets a second opinion from the other model family, and ships a small PR through
-the `pr` skill. It merges its own PR without asking only where
+the `pr` skill. The reviewer is told the decisions behind the change, so it
+checks them instead of guessing intent from the diff, and flags any part that
+neither the goal nor a decision explains. On your own change that part moves
+to its own PR; on someone else's it is a nit. It merges its own PR without
+asking only where
 [`rho-may-merge`](../bin/rho-may-merge) says yes (your own GitHub repositories
 under `~/Desktop/projects/personal/`, worktrees included), CI passed, the last
 review round read the code being merged, every review finding it kept is fixed,
@@ -218,7 +222,19 @@ and the PR leaves tests and CI, lint and review rules intact. It keeps a finding
 only if it can happen on real input and has happened or would be serious. Review
 rounds build on the earlier ones and stop at three. Each code task adds a line
 to `~/.local/share/rho/ledger.tsv` (outside this repository) saying how it was
-proved and reviewed, so past work can be audited without rereading sessions. `/rho` overrides repository
+proved and reviewed and which conversation did it, so past work can be audited
+without rereading sessions.
+
+`why <file>:<line>` ([`bin/why`](../bin/why)) follows a line of code back to
+the conversation that wrote it: the commit, its PR and ledger line, the edit,
+what you had said before it and what the agent said just before it, and a
+`pi --fork` command to ask that agent in a copy of the conversation. For work
+from before the ledger named conversations, or outside `/rho`, it searches the
+Pi and OMP session files for the PR (or the commit) and for edits containing
+the line, keeping only edits made before the commit in this repository or one
+of its worktrees.
+
+`/rho` overrides repository
 rules against committing, pushing or merging. It also covers overnight runs
 ("I'm away"), paced against the time you say you'll be back, and pausing through the [`agent-handoff`](../pi/skills/agent-handoff/SKILL.md)
 skill. Whatever in the setup gets in its way (a missing login, a tool that fails

@@ -1,0 +1,530 @@
+#!/usr/bin/python3
+"""why: show the agent conversation that wrote a line of code.
+
+    why <file>:<line>      or      why <file> <line>
+
+1. `git blame` names the commit that last changed the line.
+2. Its pull request comes from the "(#N)" GitHub adds to a squash-merged
+   commit's subject, or else from GitHub (`gh api .../commits/<sha>/pulls`).
+3. Conversations come from three places: /rho's ledger
+   (~/.local/share/rho/ledger.tsv), whose seventh column names the conversation
+   that did the work (rho step 8; older lines have none); Pi and OMP
+   conversations that mention the pull request (or, with none, the commit);
+   and conversations started before the commit with an edit containing the
+   line's text. The last two are ripgrep searches of the session files.
+4. In each conversation it finds the last edit that added the line before the
+   commit, in this repository or one of its worktrees, with what you had said
+   before it and what the agent said just before it. Failed edits, and edits
+   that only kept the line as context, don't count.
+
+Reads Git, GitHub (only when the subject has no "(#N)"), the ledger and the
+session files; writes nothing. Exit 0 when the line was found in a commit,
+1 when the line isn't committed yet, 2 on a usage or Git error.
+"""
+
+import datetime
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+SHOWN = 3          # conversations shown in full; the rest are listed
+SEARCHED = 20      # matching conversations read per search
+SNIPPET = 240      # characters of a message shown
+CLOCK_SLACK = 300  # seconds an edit may seem to follow its commit
+GH_TIMEOUT = 30
+GITHUB = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@(?:ssh\.)?github\.com(?::\d+)?/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+STARTED = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z_")  # Pi and OMP session file names
+LEDGER_SAYS = "named in the ledger"
+EDIT_SEARCH = "has an edit with this line's text"
+
+
+class Failure(Exception):
+    def __init__(self, message, code=2):
+        super().__init__(message)
+        self.code = code
+
+
+def git(cwd, *args):
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(result.stderr.strip() or f"git {args[0]} failed")
+    return result.stdout
+
+
+def parse_args(argv):
+    if len(argv) == 2 and argv[1].isdigit():
+        return argv[0], int(argv[1])
+    if len(argv) == 1:
+        match = re.match(r"^(.+?):(\d+)(?::\d+)?$", argv[0])
+        if match:
+            return match.group(1), int(match.group(2))
+    raise Failure("usage: why <file>:<line>   (or: why <file> <line>)")
+
+
+def blame(file, line):
+    path = Path(file).expanduser().resolve()
+    if not path.is_file():
+        raise Failure(f"no such file: {file}")
+    try:
+        top = Path(git(path.parent, "rev-parse", "--show-toplevel").strip()).resolve()
+    except Failure:
+        raise Failure(f"{file} is not in a Git repository") from None
+    rel = path.relative_to(top).as_posix()
+    lines = git(top, "blame", "--porcelain", "-L", f"{line},{line}", "--", rel).splitlines()
+    common = Path(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    commit = {"sha": lines[0].split()[0], "rel": rel, "top": top, "line": line,
+              "names": {common.parent.name.lower()}}
+    for text in lines[1:]:
+        if text.startswith("\t"):
+            commit["text"] = text[1:]
+        elif " " in text:
+            key, value = text.split(" ", 1)
+            commit.setdefault(key, value)
+    return commit
+
+
+def github_slug(top):
+    try:
+        url = git(top, "remote", "get-url", "origin").strip()
+    except Failure:
+        return None
+    match = GITHUB.match(url)
+    return match.group(1) if match else None
+
+
+def pull_request(commit, slug, notes):
+    """The pull request number, from the subject or from GitHub."""
+    match = re.search(r"\(#(\d+)\)\s*$", commit.get("summary", ""))
+    if match:
+        return int(match.group(1))
+    if not slug:
+        return None
+    try:
+        result = subprocess.run(["gh", "api", f"repos/{slug}/commits/{commit['sha']}/pulls"],
+                                cwd=commit["top"], capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        notes.append(f"GitHub wasn't asked for the pull request ({error}).")
+        return None
+    if result.returncode != 0:
+        reason = (result.stderr.strip().splitlines() or ["no reason given"])[0]
+        notes.append(f"GitHub didn't say which pull request has this commit ({reason}).")
+        return None
+    try:
+        pulls = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        notes.append("GitHub's answer about the pull request wasn't JSON.")
+        return None
+    pulls = [pull for pull in pulls if isinstance(pull, dict) and isinstance(pull.get("number"), int)]
+    pulls.sort(key=lambda pull: (pull.get("merge_commit_sha") != commit["sha"], not pull.get("merged_at")))
+    return pulls[0]["number"] if pulls else None
+
+
+def ledger_rows(commit, slug):
+    """This repository's ledger lines; repo is `owner/name` or, in older lines, `name`."""
+    path = Path.home() / ".local/share/rho/ledger.tsv"
+    if not path.is_file():
+        return []
+    repos = set(commit["names"]) | ({slug.lower()} if slug else set())
+    rows = []
+    for raw in path.read_text(errors="replace").splitlines():
+        cols = raw.split("\t")
+        if len(cols) < 3 or cols[1].strip().lower() not in repos:
+            continue
+        cols += [""] * (7 - len(cols))
+        session = cols[6].strip()
+        rows.append({"date": cols[0], "pr": cols[2], "proved": cols[3], "reviewer": cols[4], "rounds": cols[5],
+                     "session": None if session in ("", "none") else Path(session).expanduser()})
+    return rows
+
+
+def for_pull_request(rows, slug, number):
+    mention = re.compile(rf"(?:/pull/|#){number}(?!\d)")
+    link = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/", re.IGNORECASE)
+    kept = []
+    for row in rows:
+        linked = link.search(row["pr"])
+        if mention.search(row["pr"]) and not (linked and slug and linked.group(1).lower() != slug.lower()):
+            kept.append(row)
+    return kept
+
+
+def session_roots():
+    pi = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+    roots = [Path(pi).expanduser() if pi else Path.home() / ".pi/agent/sessions",
+             Path.home() / ".omp/agent/sessions"]
+    return [root for root in roots if root.is_dir()]
+
+
+def rust_escape(text):
+    return "".join("\\" + char if char in "\\.+*?()|[]{}^$#&-~" else char for char in text)
+
+
+def edit_pattern(target):
+    """Ripgrep pattern for the line's text inside a tool call's new text, as the session JSON spells it."""
+    spelled = json.dumps(target, ensure_ascii=False)[1:-1]
+    return r'"(?:newText|content|input)":\s*"(?:[^"\\]|\\.)*?' + rust_escape(spelled)
+
+
+def mentioning(pattern, notes, ignore_case=True):
+    """Session files whose text matches the (ripgrep) pattern."""
+    roots = session_roots()
+    if not roots:
+        return []
+    rg = shutil.which("rg")
+    if not rg:
+        notes.append("ripgrep (rg) isn't installed, so conversations weren't searched.")
+        return []
+    flags = ["-i"] if ignore_case else []
+    result = subprocess.run([rg, "-l", *flags, "--no-messages", "-g", "*.jsonl", "-e", pattern, *map(str, roots)],
+                            capture_output=True, text=True)
+    return [Path(line) for line in result.stdout.splitlines() if line]
+
+
+def started(path):
+    """When a session began, from its file name, or None."""
+    match = STARTED.match(path.name)
+    if not match:
+        return None
+    day, hour, minute, second, milli = match.groups()
+    return epoch(f"{day}T{hour}:{minute}:{second}.{milli}+00:00")
+
+
+def newest(paths):
+    return sorted(paths, key=lambda path: started(path) or path.stat().st_mtime, reverse=True)
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(part.get("text", "") for part in content
+                         if isinstance(part, dict) and part.get("type") == "text")
+    return ""
+
+
+def full_path(path, cwd):
+    """An edit's path made absolute with the session's folder where it is relative."""
+    path = path.replace("\\", "/")
+    if path.startswith("~/"):
+        path = str(Path.home()) + path[1:]
+    if not path.startswith("/") and cwd:
+        path = cwd.rstrip("/") + "/" + path
+    if path.startswith("/"):
+        return os.path.normpath(path)
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def is_file(path, rel):
+    return path == rel or path.endswith("/" + rel)
+
+
+def changes(call, rel, cwd):
+    """[(added lines, removed lines, path)] a write or edit tool call made to `rel`."""
+    args = call.get("arguments")
+    if not isinstance(args, dict) or call.get("name") not in ("edit", "write"):
+        return []
+    lines = lambda text: {line.rstrip() for line in text.splitlines()} if isinstance(text, str) else set()
+    path = args.get("path")
+    if isinstance(path, str):
+        path = full_path(path, cwd)
+        if not is_file(path, rel):
+            return []
+        if isinstance(args.get("content"), str):
+            return [(lines(args["content"]), set(), path)]
+        edits = args.get("edits")
+        if not isinstance(edits, list):
+            edits = [args]
+        return [(lines(edit.get("newText")), lines(edit.get("oldText")), path)
+                for edit in edits if isinstance(edit, dict)]
+    patch = args.get("input")  # OMP's edit: "[path]" starts each file, then "+" adds and "-" removes lines
+    if not isinstance(patch, str):
+        return []
+    found, current = [], None
+    for line in patch.splitlines():
+        header = re.match(r"^\[(.+)\]$", line)
+        if header:
+            current = (set(), set(), full_path(header.group(1), cwd))
+            if is_file(current[2], rel):
+                found.append(current)
+        elif current and line[:1] in "+-" and line:
+            (current[0] if line[0] == "+" else current[1]).add(line[1:].rstrip())
+    return found
+
+
+def adds(added, removed, line):
+    """Whether an edit added `line` rather than keeping it: compared exactly when
+    the edit has it exactly, else without indentation (a formatter may have
+    reindented it since)."""
+    if line in added:
+        return line not in removed
+    bare = line.strip()
+    return bare in {text.strip() for text in added} and bare not in {text.strip() for text in removed}
+
+
+def in_repository(path, rel, cwd, names):
+    """Whether an edit's folder is this repository's main checkout or a worktree of it.
+
+    Main checkouts end in the repository's name (~/dotfiles); Herdr and worktrunk
+    worktrees have it one level up (~/.herdr/worktrees/dotfiles/<branch>,
+    ~/.worktrees/dotfiles/<branch>). A folder that still exists must hold
+    `.git`, so an edit to src/x.ts isn't taken for one to x.ts; a deleted one
+    must match those layouts exactly. An edit whose folder can't be told counts.
+    """
+    folder = path[: -len(rel) - 1] if path.startswith("/") and path.endswith("/" + rel) else cwd
+    if not folder:
+        return True
+    parts = [part.lower() for part in Path(folder).parts]
+    if Path(folder).is_dir():
+        return (Path(folder) / ".git").exists() and bool(names.intersection(parts[-2:]))
+    worktree = len(parts) >= 3 and parts[-2] in names and parts[-3] in ("worktrees", ".worktrees")
+    return parts[-1] in names or worktree
+
+
+def epoch(stamp):
+    try:
+        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError):
+        return None
+
+
+def template_headings():
+    """First headings of the prompt templates, which start an expanded `/name` message."""
+    headings = set()
+    for folder in (Path.home() / ".pi/agent/prompts", Path.home() / ".omp/agent/prompts"):
+        for template in folder.glob("*.md") if folder.is_dir() else []:
+            try:
+                text = template.read_text(errors="replace")
+            except OSError:
+                continue
+            body = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL)
+            heading = next((line for line in body.splitlines() if line.strip()), "")
+            if heading.startswith("# "):
+                headings.add(heading.strip())
+    return headings
+
+
+def own_words(text, headings):
+    """A message without the prompt template it expanded: `/rho x` arrives as
+    "# rho\\n\\nTask: x\\n\\n<the template>", so keep the paragraph after the heading."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() not in headings:
+        return text
+    paragraph = []
+    for line in lines[1:]:
+        if line.strip():
+            paragraph.append(line)
+        elif paragraph:
+            break
+    return "\n".join(paragraph)
+
+
+def first_line(text):
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return ""
+
+
+def read_conversation(path, commit, target, headings):
+    rel, names, line = commit["rel"], commit["names"], commit.get("text", "").rstrip()
+    latest = int(commit.get("committer-time", "0")) + CLOCK_SLACK
+    info = {"path": path, "edits": [], "task": "", "started": "", "cwd": "", "title": ""}
+    pending = {}  # tool call id -> its edit, until its result says it failed
+    user = assistant = ""
+    try:
+        handle = open(path, errors="replace")
+    except OSError:
+        return info
+    with handle:
+        for raw in handle:
+            try:
+                entry = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("type") == "session" or ("title" in entry and not info["title"]):
+                info["cwd"] = info["cwd"] or entry.get("cwd", "") or ""
+                info["title"] = info["title"] or entry.get("title", "") or ""
+            info["started"] = info["started"] or entry.get("timestamp", "")
+            message = entry.get("message")
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            if role == "user":
+                user, assistant = own_words(text_of(message.get("content")), headings), ""
+                if not info["task"]:
+                    info["task"] = first_line(user)
+            elif role == "toolResult" and message.get("isError"):
+                failed = pending.pop(message.get("toolCallId"), None)
+                if failed in info["edits"]:
+                    info["edits"].remove(failed)
+            elif role == "assistant" and isinstance(message.get("content"), list):
+                for part in message["content"]:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text" and part.get("text", "").strip():
+                        assistant = part["text"]
+                    elif part.get("type") == "toolCall" and target:
+                        made = [path_ for added, removed, path_ in changes(part, rel, info["cwd"])
+                                if adds(added, removed, line)]
+                        if not any(in_repository(path_, rel, info["cwd"], names) for path_ in made):
+                            continue
+                        at = epoch(entry.get("timestamp", ""))
+                        if at is not None and at > latest:
+                            continue  # after the commit, so not what it holds
+                        edit = {"at": entry.get("timestamp", ""), "epoch": at or 0, "user": user, "said": assistant}
+                        info["edits"].append(edit)
+                        if part.get("id"):
+                            pending[part["id"]] = edit
+    info["edit"] = info["edits"][-1] if info["edits"] else None
+    return info
+
+
+def when(stamp):
+    try:
+        moment = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
+    except (ValueError, AttributeError):
+        return stamp or "?"
+    return moment.strftime("%-d %b %Y %H:%M")
+
+
+def short(text):
+    text = " ".join(text.split())
+    return text if len(text) <= SNIPPET else text[: SNIPPET - 1] + "…"
+
+
+def home_path(path):
+    path = str(path)
+    home = str(Path.home())
+    if path.startswith(home + "/") and shlex.quote(path) == path:
+        return "~" + path[len(home):]
+    return shlex.quote(path)
+
+
+def report(commit, slug, number, rows, conversations, found_by, generic, notes):
+    date = datetime.datetime.fromtimestamp(int(commit.get("author-time", "0"))).strftime("%-d %b %Y")
+    out = [f"{commit['rel']}:{commit['line']}, last changed in {commit['sha'][:8]} on {date}: {commit.get('summary', '')}",
+           f"    {commit.get('text', '').strip()}"]
+    if number is not None:
+        out.append(f"Pull request: https://github.com/{slug}/pull/{number}" if slug else f"Pull request: #{number}")
+    for row in rows[-SHOWN:]:
+        rounds = "1 round" if row["rounds"].strip() == "1" else f"{row['rounds'].strip()} rounds"
+        out.append(f"Ledger: {row['date']}, proved by {row['proved']}, reviewer {row['reviewer']}, {rounds}")
+    if len(rows) > SHOWN:
+        out.append(f"        and {len(rows) - SHOWN} earlier ledger lines for it")
+    if generic:
+        out.append("The line is too short to tell which edit wrote it, so only conversations are listed.")
+    if not conversations:
+        out.append("")
+        out.append("No conversation found: none is named in the ledger, and no Pi or OMP conversation"
+                   f" mentions {'the pull request' if number is not None else 'the commit'} or has an edit"
+                   " that added this line before the commit.")
+    writers = [conv for conv in conversations if conv["edit"]]
+    shown = (writers or conversations)[:SHOWN]
+    for index, conv in enumerate(shown, 1):
+        out.append("")
+        out.append(f"Conversation {index} of {len(shown)} ({found_by[conv['path']]})")
+        out.append(f"  {home_path(conv['path'])}")
+        start = f"  Started {when(conv['started'])}"
+        if conv["cwd"]:
+            start += f" in {home_path(conv['cwd'])}"
+        out.append(start)
+        if conv["title"]:
+            out.append(f"  Title: {short(conv['title'])}")
+        if conv["task"]:
+            out.append(f"  First message: {short(conv['task'])}")
+        edit = conv["edit"]
+        if edit:
+            count = "" if len(conv["edits"]) == 1 else f" ({len(conv['edits'])} edits added it; this is the last)"
+            out.append(f"  Wrote this line at {when(edit['at'])}{count}.")
+            if edit["user"]:
+                out.append(f"  You had said: \"{short(edit['user'])}\"")
+            if edit["said"]:
+                out.append(f"  The agent said just before: \"{short(edit['said'])}\"")
+        elif not generic:
+            out.append("  No edit in it added this exact line (a command or a later change may have).")
+        if Path.home() / ".omp/agent/sessions" in conv["path"].parents:
+            out.append(f"  Reopen it (adds to it): omp --resume {home_path(conv['path'])}")
+        else:
+            out.append(f"  Ask that agent, in a copy: pi --fork {home_path(conv['path'])}")
+    rest = [conv for conv in conversations if conv not in shown]
+    if rest:
+        out.append("")
+        out.append(f"{len(rest)} more that {'mention it' if writers else 'also mention it'}:")
+        for conv in rest[:SHOWN]:
+            out.append(f"  {when(conv['started']).rsplit(' ', 1)[0]}: {short(conv['title'] or conv['task'])[:80]}")
+            out.append(f"    {home_path(conv['path'])}")
+        if len(rest) > SHOWN:
+            out.append(f"  and {len(rest) - SHOWN} more")
+    if notes:
+        out.append("")
+        out.extend(notes)
+    return "\n".join(out)
+
+
+def main(argv):
+    file, line = parse_args(argv)
+    commit = blame(file, line)
+    if set(commit["sha"]) == {"0"}:
+        raise Failure(f"{commit['rel']}:{line} isn't committed yet, so no commit or conversation is linked to it.", 1)
+    notes = []
+    slug = github_slug(commit["top"])
+    if slug:
+        commit["names"].add(slug.split("/")[1].lower())
+    number = pull_request(commit, slug, notes)
+    repo_rows = ledger_rows(commit, slug)
+    rows = for_pull_request(repo_rows, slug, number) if number is not None else []
+
+    target = commit.get("text", "").strip()
+    generic = len(target) < 4 or not any(char.isalnum() for char in target)
+
+    found_by = {}
+    for row in rows:
+        if row["session"] and row["session"].is_file():
+            found_by.setdefault(row["session"], LEDGER_SAYS)
+        elif row["session"]:
+            notes.append(f"The ledger names {home_path(row['session'])}, which no longer exists.")
+    if number is not None and slug:
+        pattern = r"github\.com/" + slug.replace(".", r"\.") + rf"/pull/{number}([^0-9]|$)"
+        for path in newest(mentioning(pattern, notes))[:SEARCHED]:
+            found_by.setdefault(path, "mentions the pull request")
+    else:
+        for path in newest(mentioning(rf"\b{commit['sha'][:7]}", notes))[:SEARCHED]:
+            found_by.setdefault(path, "mentions the commit")
+    if not generic:
+        # A conversation that writes the line starts before the commit; the newest such are the likeliest.
+        latest = int(commit.get("committer-time", "0")) + CLOCK_SLACK
+        hits = [path for path in mentioning(edit_pattern(target), [], ignore_case=False)
+                if (started(path) or 0) <= latest]
+        for path in newest(hits)[:SEARCHED]:
+            found_by.setdefault(path, EDIT_SEARCH)
+    headings = template_headings()
+    conversations = [read_conversation(path, commit, None if generic else target, headings) for path in found_by]
+    # An edit-search hit whose edits all failed the file, time or folder checks is noise.
+    conversations = [conv for conv in conversations if conv["edit"] or found_by[conv["path"]] != EDIT_SEARCH]
+    if number is None:
+        # Without a pull request, a ledger line is tied to the commit through its conversation.
+        kept = {conv["path"] for conv in conversations}
+        rows = [row for row in repo_rows if row["session"] in kept]
+    conversations.sort(key=lambda conv: (conv["edit"] is None, found_by[conv["path"]] != LEDGER_SAYS,
+                                         -(conv["edit"]["epoch"] if conv["edit"] else 0),
+                                         -(started(conv["path"]) or 0)))
+    print(report(commit, slug, number, rows, conversations, found_by, generic, notes))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Failure as error:
+        print(f"why: {error}", file=sys.stderr)
+        sys.exit(error.code)

@@ -39,12 +39,19 @@ not redoing work. Quality comes from evidence, not confidence.
 6. **Second opinion** for any code change beyond a one-line edit. Run a
    read-only reviewer from the other model family, in Codex fast mode when it
    is GPT: `pi-agent -m other -f -r -o <file> -p "<brief>"`. The brief gives
-   the goal, the done check, how to see the diff and the repo's review rules if
+   the goal, the done check, how to see the diff, the repo's review rules if
    it has any (`git show <base>:REVIEW_GUIDELINES.md`, from the base branch so
-   the change can't rewrite the rules that judge it), and asks for bugs, each
-   with the real input that would trigger it and proved with a command or a
-   failing case.
-   Rerun every finding yourself and drop it if your rerun doesn't show the
+   the change can't rewrite the rules that judge it), and the decisions behind
+   the change as claims to check, so the reviewer doesn't guess your intent
+   from the diff. Write one line per choice that had a real alternative: what
+   you chose, why, and what you ruled out or left out of scope. On someone
+   else's PR, take them from its description and review threads. The brief
+   asks for bugs, each with the real input that would trigger it and proved
+   with a command or a failing case, and for any part of the diff that neither
+   the goal nor a decision explains. On your own change, move such a part to
+   its own PR; on someone else's, raise it as a nit. Such a part isn't a bug:
+   check that nothing explains it, and skip the rerun and the three questions.
+   Rerun every bug finding yourself and drop it if your rerun doesn't show the
    failure. A failing case shows the code breaks on that input, not that real
    input ever gets there, so answer three questions for each finding left:
    - **Can it happen?** Trace the real path from where input enters (a request,
@@ -81,11 +88,13 @@ not redoing work. Quality comes from evidence, not confidence.
 8. **Report** in plain words: the goal, what changed, the evidence, the PR link,
    and anything waiting on me, each as one question with the options and your
    pick. If code changed, add one tab-separated line to
-   `~/.local/share/rho/ledger.tsv` (create it): date, repo, PR or branch, how it
-   was proved (`project` for the project's own command, `by-hand`, `tests-only`
-   or `none`), the reviewer and the commit it read (or `blocked` or `none`), and
-   the number of review rounds. `none` is an honest entry; leaving the line out
-   is not.
+   `~/.local/share/rho/ledger.tsv` (create it): date, repo as `owner/name`,
+   the PR link (the branch if there is no PR), how it was proved (`project` for
+   the project's own command, `by-hand`, `tests-only` or `none`), the reviewer
+   and the commit it read (or `blocked` or `none`), the number of review
+   rounds, and this conversation's file (`$PI_SESSION_FILE`, or `none` if
+   unset), which `why <file>:<line>` follows back from a line of code. `none`
+   is an honest entry; leaving the line out is not.
 
 Before any step that takes more than a few minutes, say in one line what is
 running and roughly how long it takes, so I can decide whether to wait.
@@ -139,7 +148,7 @@ running and roughly how long it takes, so I can decide whether to wait.
    none, so read it yourself. Threads a bot such as
    Codex already left on this commit are that round's findings; add another
    reviewer only if I ask.
-5. Put each finding through step 6: rerun it, then the three questions, with
+5. Put each bug finding through step 6: rerun it, then the three questions, with
    the count on real data done before you call anything a problem. Label what
    is left **must fix** (has happened, or can happen and would be serious),
    **nit** (true but small) or **already there** (this PR didn't cause it).
