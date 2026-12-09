@@ -52,9 +52,7 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
   other pieces build on, ring the coordinator with one line:
   `hc send <coordinator> "<piece>: <state>. See <status file>"`. Notes between
   you and the coordinator are not messages to a person and need no permission.
-  If `hc get <coordinator>` doesn't show it working a minute later, ring once
-  more: the first ring may only have woken it. If a send fails, carry on: the
-  file is the record.
+  If a send fails, carry on: the file is the record.
 - Read `<piece>.inbox.md` in the run folder at the start of each of your turns.
 - Don't merge until the pieces ahead of you in `run.md`'s merge order have
   merged.
@@ -67,14 +65,13 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
 
 ## While they run
 
-- The status files are the record, and a note only rings the bell. A note can
-  be lost (a parked conversation drops the key that wakes it), so on any note
-  and whenever I ask for status, reread every status file. Check a PR's real
+- The status files are the record, and a note only rings the bell, so on any
+  note and whenever I ask for status, reread every status file. Check a PR's real
   state with `gh pr view` before calling it ready or merged; don't rebuild the
   picture from GitHub.
 - To tell a worker something (my answer, a merged PR, a changed interface),
   append it to its `<piece>.inbox.md`, then, if the worker has started, ring it
-  with `hc send`. If it isn't working a minute later, ring once more.
+  with `hc send`.
 - Handle what doesn't need me, then reply in one line: tell the pieces that
   wait on a merged PR to merge main, pass a changed interface to the pieces
   that use it, and start the next worker when one reaches `ready`, `merged` or
