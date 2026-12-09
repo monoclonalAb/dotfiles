@@ -12,7 +12,7 @@
         }
       },
       "size": {
-        "px": 48
+        "px": 42
       },
       "window_drag": true
     },
@@ -21,39 +21,75 @@
       "type": "row",
       "children": [
         {
-          "id": "review-nav",
-          "type": "block",
-          "content": {
-            "mod": "review-nav"
-          },
+          "id": "review-nav-card",
+          "type": "column",
+          "children": [
+            {
+              "id": "review-nav",
+              "type": "block",
+              "content": {
+                "mod": "review-nav"
+              }
+            }
+          ],
           "size": {
-            "px": 340
+            "px": 320
           },
           "min": 260,
-          "max": 600
-        },
-        {
-          "id": "review-page",
-          "type": "block",
-          "content": {
-            "mod": "review-page"
-          }
-        },
-        {
-          "id": "review-side",
-          "type": "block",
-          "content": {
-            "mod": "review-side"
+          "max": 600,
+          "background": "chrome",
+          "border": {
+            "width": 1,
+            "color": "border"
           },
+          "radius": 10
+        },
+        {
+          "id": "review-page-card",
+          "type": "column",
+          "children": [
+            {
+              "id": "review-page",
+              "type": "block",
+              "content": {
+                "mod": "review-page"
+              }
+            }
+          ],
+          "background": "background",
+          "border": {
+            "width": 2,
+            "color": "border"
+          },
+          "radius": 10
+        },
+        {
+          "id": "review-side-card",
+          "type": "column",
+          "children": [
+            {
+              "id": "review-side",
+              "type": "block",
+              "content": {
+                "mod": "review-side"
+              }
+            }
+          ],
           "size": {
-            "px": 400
+            "px": 320
           },
-          "min": 300,
-          "max": 700
+          "min": 260,
+          "max": 700,
+          "background": "chrome",
+          "border": {
+            "width": 1,
+            "color": "border"
+          },
+          "radius": 10
         }
       ],
-      "padding": 0,
-      "gap": 0
+      "padding": 8,
+      "gap": 8
     }
   ],
   "background": "canvas",
@@ -62,8 +98,8 @@
   "ui_font": "SF Pro Rounded",
   "titlebar": "none",
   "traffic_lights": [
-    12,
-    6
+    -200,
+    -200
   ],
   "toast": "toast-filter"
 }

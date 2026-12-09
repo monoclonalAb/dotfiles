@@ -326,6 +326,9 @@ Rules:
   submitted in Herdr first. Proposed; Eric can reorder.
 - **Analysis model:** GPT-6.1 Sol (`pi-agent -m sonnet`), the prototype's model; cost measured in step 4. Proposed.
 - **Analysis runs when a PR is opened**, not in the background. Proposed.
+- **Look follows the `eric` layout** (frosted cards, the sidebar's type and
+  rows, a tab-bar top bar holding the tabs), replacing the Paper frames
+  "D · Mix" with "E · Herdr look (PR open)" and "(Files)": Eric, 2026-12-09.
 - **Sandbox and machine account** created 2026-11-25.
 
 ## Verification
