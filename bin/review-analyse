@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Snapshot a GitHub pull request for Review mode, read its diff in pieces, and tour it.
+"""Snapshot a GitHub pull request for Review mode, read its diff in pieces, tour it, and read its review threads.
 
   review-analyse snapshot <link>
       Fetches the pull request into a cached blobless clone,
@@ -36,8 +36,16 @@
       every hunk in exactly one part. A ready tour is kept per snapshot and
       model under ~/.cache/herdr-review/_tours/.
 
+  review-analyse threads <link> <snapshot id>
+      Prints the pull request's review threads as JSON, as GitHub has them
+      now, each with where it sits on the snapshot's lines: `anchor` {side,
+      line, start_line (null unless a range)} when its comments were made on the
+      snapshot's head (or are still on it), else null (an older commit, or a
+      comment on the whole file). Up to 500 threads of 100 comments, bodies
+      cut at 8000 characters. Only reads: a GraphQL query, never a mutation.
+
 Review mode's mods run it (herdr-app/mods/review-nav and review-page); its
-plan is docs/plans/active/2026-11-25-review-mode.md (steps 3 and 4). It reads
+plan is docs/plans/active/2026-11-25-review-mode.md (steps 3, 4 and 9). It reads
 GitHub with your login (gh, and git through your credential helper) and
 writes only under ~/.cache/herdr-review/, which can be deleted at any time.
 """
@@ -611,6 +619,64 @@ def holder_alive(lock):
     return True
 
 
+THREADS = """query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    reviewThreads(first: 100, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes {
+      id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide subjectType
+      comments(first: 100) { totalCount nodes { id databaseId author { login } body createdAt url state
+        commit { oid } originalCommit { oid } } } } } } } }"""
+MAX_THREADS = 500
+BODY_LIMIT = 8000
+
+
+def thread_on(node, head):
+    """One review thread, placed on the snapshot whose head is `head`: on its
+    current lines if its comments sit on that commit now, on its original
+    lines if they were made on it, else nowhere."""
+    comments = node["comments"]["nodes"]
+    first = comments[0] if comments else {}
+    anchor = None
+    if node.get("subjectType") != "FILE":
+        if (first.get("commit") or {}).get("oid") == head and node.get("line") is not None:
+            line, start = node["line"], node.get("startLine")
+        elif (first.get("originalCommit") or {}).get("oid") == head and node.get("originalLine") is not None:
+            line, start = node["originalLine"], node.get("originalStartLine")
+        else:
+            line = start = None
+        if line is not None:
+            # A range only when it starts before it ends, on the same side
+            # (GitHub repeats the line, or keeps a stale start, otherwise).
+            ranged = start is not None and start < line and node.get("startDiffSide") in (None, node["diffSide"])
+            anchor = {"side": node["diffSide"], "line": line, "start_line": start if ranged else None}
+    return {
+        "id": node["id"], "path": node["path"], "resolved": node.get("isResolved") is True, "outdated": node.get("isOutdated") is True,
+        "file": node.get("subjectType") == "FILE", "anchor": anchor,
+        "comments": [{
+            "id": c["id"], "database_id": c.get("databaseId"), "author": (c.get("author") or {}).get("login") or "ghost",
+            "body": (c.get("body") or "")[:BODY_LIMIT], "created": c.get("createdAt"), "url": c.get("url"), "pending": c.get("state") == "PENDING",
+        } for c in comments],
+        "more_comments": max(0, node["comments"]["totalCount"] - len(comments)),
+    }
+
+
+def threads(link, snapshot_id, env):
+    owner, repo, number, link = parse_link(link)
+    parts = snapshot_id.split(":", 2)
+    if len(parts) != 3 or not SHA.match(parts[0]):
+        raise AnalyseError(f"not a snapshot id: {snapshot_id}")
+    found, total, after = [], 0, None
+    while True:
+        args = ["gh", "api", "graphql", "-f", f"query={THREADS}", "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}"]
+        page = json.loads(run(args + (["-f", f"after={after}"] if after else []), env, timeout=60))
+        page = page["data"]["repository"]["pullRequest"]["reviewThreads"]
+        total = page["totalCount"]
+        found += [thread_on(node, parts[0]) for node in page["nodes"]]
+        if not page["pageInfo"]["hasNextPage"] or len(found) >= MAX_THREADS:
+            break
+        after = page["pageInfo"]["endCursor"]
+    return {"pr": link, "snapshot": snapshot_id, "threads": found[:MAX_THREADS], "more": max(0, total - min(len(found), MAX_THREADS))}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="review-analyse", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -627,11 +693,16 @@ def main(argv=None):
     guide.add_argument("snapshot")
     guide.add_argument("--model", default=TOUR_MODEL, help=f"Pi's provider/id (default {TOUR_MODEL})")
     guide.add_argument("--timeout", type=int, default=TOUR_TIMEOUT, help=argparse.SUPPRESS)
+    said = commands.add_parser("threads", help="the pull request's review threads, placed on a snapshot")
+    said.add_argument("link")
+    said.add_argument("snapshot")
     args = parser.parse_args(argv)
     env = environment()
     try:
         if args.command == "snapshot":
             answer = snapshot(args.link, env)
+        elif args.command == "threads":
+            answer = threads(args.link, args.snapshot, env)
         elif args.command == "tour":
             answer = tour(args.link, args.snapshot, args.model, env, max(1, args.timeout))
         else:
