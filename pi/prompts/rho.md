@@ -184,11 +184,16 @@ the checklists above. The other steps of Every task still apply.
 When I say I'm away, going to bed, or "until done":
 
 1. Don't ask me anything. The always-ask list in Rules still stops you.
-2. Each round, make the smallest change the evidence supports, then run the done
+2. Plan around the time you have. If I said when I'll be back, put the start
+   time and that time at the top of the decision log, check the clock (`date`)
+   as you go, and leave time to prove, review and report before then. If I
+   didn't, there is no deadline: take the time the work needs. Stop at the done
+   check or a real dead end, not because the work has run long.
+3. Each round, make the smallest change the evidence supports, then run the done
    check. Commit what moved it forward; undo what didn't.
-3. Keep a decision log at `$(git rev-parse --git-path rho)/<task-slug>.log`, one
+4. Keep a decision log at `$(git rev-parse --git-path rho)/<task-slug>.log`, one
    line per round: what changed and whether the done check moved.
-4. Never loosen the done check to finish. At a real dead end, stop and write up
+5. Never loosen the done check to finish. At a real dead end, stop and write up
    what you tried and why it failed.
 
 ## Pause and pick up
@@ -233,6 +238,12 @@ When I say I'm away, going to bed, or "until done":
 - When I correct something you would likely repeat, or a bug turns up that the
   proof and the second opinion both missed, end your reply with one line
   proposing the test, lint, script or review rule that would have caught it.
+- When the setup gets in your way (a missing file or login, a tool that fails
+  without saying why, an instruction here or in a guide that is wrong), add one
+  tab-separated line to `~/.local/share/rho/problems.tsv` (create it): date,
+  repo, what happened, and what you did instead. Then carry on with whatever it
+  doesn't block. I read the file to fix the setup, including problems from runs
+  nobody watched.
 
 ## Merge rule
 
