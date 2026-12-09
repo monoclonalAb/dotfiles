@@ -42,6 +42,13 @@ updating the entry, see the
 [LithosAI Pi guide](https://docs.lithosai.com/agent-integrations/pi) and
 [pricing](https://www.lithosai.com/pricing).
 
+The same config adds [DeepSeek V4.1 Flash 1017 Uncensored (Dealign) on Chutes](https://chutes.ai/app/chute/chutes-dealignai-deepseek-v4-1-flash-1017-uncensored-tee)
+to the `Ctrl+P` model cycle in place of GPT-6 Luna. Opus remains the startup
+default. Create an inference key in [Chutes API Keys](https://chutes.ai/app/settings/api-keys)
+and run `security add-generic-password -U -a pi -s chutes -w` in a terminal.
+Paste the key at the hidden password prompt, not on the command line. Pi leaves
+reasoning effort at the provider default.
+
 Gemini 4 Neon (`google-vertex/gemini-4-neon`, built into Pi since 1.6.0) is in
 the `Ctrl+P` cycle, in Gemini 4 Carbon's former place, and starts at medium
 reasoning. High is the highest level that works: Pi 1.6.0 also offers xhigh but
