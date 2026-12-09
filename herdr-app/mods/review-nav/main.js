@@ -68,6 +68,11 @@ export const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
 // tours are written on a click), the part of it shown ({ pr, snapshot,
 // index, seen }), and a click on Write the tour ({ pr, snapshot, nonce }).
 export const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
+// The pull request's review threads as GitHub has them, placed on the
+// snapshot ({ pr, snapshot, status, threads }, review-analyse threads), and
+// what the middle column's comment panel shows (review-page's).
+export const THREADS = "review-mode.threads", SUBJECT = "review-mode.subject";
+const THREADS_TIMEOUT = 120000;
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
 // The agent has 5 minutes; review-analyse also reads the diff, or waits for
 // a tour of the same snapshot already being written.
@@ -410,6 +415,9 @@ export default class ReviewNav extends View {
     else if (open && snap?.pr === open.url && snap.status === "ready" && !(shared(VIEWED)?.snapshot === snap.snapshot && shared(VIEWED)?.pr === open.url)) this.readViewed(open.url, snap.snapshot, cx);
     // A tour still being written is asked for again (review-analyse waits for
     // the one already running), and one never asked for as the settings say.
+    // Threads still loading, or never asked for, are read again.
+    const said = shared(THREADS);
+    if (open && snap?.pr === open.url && snap.status === "ready" && !(said?.pr === open.url && said.snapshot === snap.snapshot && said.status !== "loading")) this.threads(open.url, snap.snapshot, cx);
     const toured = tourOf(open, snap)?.status;
     if (open && snap?.pr === open.url && snap.status === "ready" && (toured === "loading" || toured === undefined)) this.tourOrWait(open.url, snap.snapshot, toured === "loading", cx);
     cx.spawn(async (cx) => {
@@ -521,6 +529,8 @@ export default class ReviewNav extends View {
     setShared(VIEWED, null);
     setShared(TOUR, null);
     setShared(PART, null);
+    setShared(THREADS, null);
+    setShared(SUBJECT, null);
     this.snapshot(pr, cx);
   }
 
@@ -544,8 +554,26 @@ export default class ReviewNav extends View {
         const kept = file?.pr === pr.url && next.files.some((f) => f.path === file.path);
         if (next.files.length) setShared(FILE, { pr: pr.url, snapshot: next.snapshot, path: kept ? file.path : next.files[0].path });
         this.readViewed(pr.url, next.snapshot, cx);
+        this.threads(pr.url, next.snapshot, cx);
         this.tourOrWait(pr.url, next.snapshot, false, cx);
       }
+      cx.notify();
+    });
+  }
+
+  // Reads the review threads (THREADS), placed on the snapshot.
+  threads(url, snapshot, cx) {
+    const request = `${Date.now()}-${Math.random()}`;
+    setShared(THREADS, { pr: url, snapshot, status: "loading", request });
+    cx.spawn(async (cx) => {
+      let next;
+      try {
+        next = { ...answer(await analyse(["threads", url, snapshot], THREADS_TIMEOUT)), status: "ready" };
+      } catch (e) {
+        next = { pr: url, snapshot, status: "error", error: String(e?.message ?? e).split("\n")[0] };
+      }
+      if (shared(THREADS)?.request !== request) return; // opened again, or another pull request
+      setShared(THREADS, next);
       cx.notify();
     });
   }
@@ -680,6 +708,10 @@ export default class ReviewNav extends View {
       const snap = shared(SNAPSHOT);
       if (snap?.pr === toggle.pr && snap.snapshot === toggle.snapshot) this.tick(toggle.path, cx);
     }
+    // The comment panel closed: the keyboard comes back to the list.
+    const subject = shared(SUBJECT) ?? null;
+    if (this.subject && !subject) this.handle.focus();
+    this.subject = subject;
     // Write the tour, clicked in the middle column.
     const ask = shared(ASK);
     if (ask && ask.nonce !== this.asked) {
