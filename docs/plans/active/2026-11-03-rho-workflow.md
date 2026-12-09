@@ -293,9 +293,8 @@ without the interactive interface.
   an agent paces itself well when it can see the time it has, and reports from
   unattended runs show harness problems nobody else sees. Told when the owner is
   back, "I'm away" writes the start and return times to its decision log and
-  checks the clock; every `/rho`
-  task notes setup problems in `~/.local/share/rho/problems.tsv`, beside the
-  ledger.
+  checks the clock; every `/rho` task notes setup problems in
+  `~/.local/share/rho/problems.tsv`, beside the ledger.
 - **Property tests only where a generator exists** (2026-11-17): the blog
   recommends generated inputs, but findings must survive real data, so an
   always-true rule is checked on every real case first.
