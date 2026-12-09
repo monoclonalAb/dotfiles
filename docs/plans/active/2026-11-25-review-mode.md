@@ -328,8 +328,9 @@ Rules:
 - **Analysis runs when a PR is opened**, not in the background. Proposed.
 - **Tour without tools (step 4):** the prompt holds the hunks and the changed
   files whole when under 100 KB (300 KB in all), thinking `high`. On trident
-  #231 it put all 35 hunks in 6 parts in 35 s for about $0.12 by Pi's prices
-  (the prototype, which could read the repository: 7 groups in 61 s). The
+  #231 it put all 35 hunks in 6 parts, then 5 on a second run, in 35-38 s for
+  about $0.12 each by Pi's prices (the prototype, which could read the
+  repository: 7 groups in 61 s). The
   reply's findings are kept with the tour for step 5, not shown. Proposed.
 - **Where the tour shows:** the overview above the description; a Guide tab
   after Files, in the checklist's order. Proposed.
