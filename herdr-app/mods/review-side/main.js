@@ -5,21 +5,30 @@
 // becomes a tab of the middle column.
 // Review mode is the `review` layout (C-a p from `eric`, C-a p again goes
 // back); docs/plans/active/2026-11-25-review-mode.md builds it step by step,
-// and the Paper file "Review" (frames "D · Mix") is its design.
+// and the Paper file "Review" (frames "E · Herdr look") is its design.
+// It looks like the eric layout's sidebar (spaces-tree): a frosted chrome
+// card (review.json draws it) with the sidebar's headings, marks and rows.
 // review-nav shares the open pull request ("review-mode.open"), its snapshot,
 // the file shown, the Viewed files and the tab ("review-mode.tab").
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, readTextFile, setShared, settings, shared, theme } from "herdr";
-// The Paper design's look (file "Review", frames "D · Mix"): the theme's
-// see-through surfaces made solid, and the theme file's own text colour,
-// which the app swaps for near-black in panels.
-const solid = (c) => (/^#[0-9a-f]{8}$/i.test(c ?? "") ? c.slice(0, 7) : c);
-export function lookOf(t, ink) {
-  return { ...t, background: solid(t.background), canvas: solid(t.canvas), chrome: solid(t.chrome), foreground: ink ?? t.foreground };
-}
+import { setShared, shared, theme } from "herdr";
 
+// The sidebar's greys one step toward the text colour, so small text reads
+// on the frosted glass (spaces-tree's `ink`, copied: a mod cannot import
+// another's file).
+export function mixHex(a, b, k) {
+  const ok = (c) => /^#[0-9a-f]{6}$/i.test(c ?? "");
+  if (!ok(a) || !ok(b)) return a;
+  const at = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return "#" + [0, 1, 2].map((i) => Math.round(at(a, i) + (at(b, i) - at(a, i)) * k).toString(16).padStart(2, "0")).join("");
+}
+export const ink = (t) => ({ ...t, muted: mixHex(t.muted, t.foreground, 0.5), dim: mixHex(t.dim, t.foreground, 0.5) });
+const fade = (hex, alpha) => (/^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex + alpha : hex);
+// The sidebar's marks, all in one font so they share a size and centre.
+const MARK_FONT = "Hiragino Sans";
+const sym = (ch) => div().w(12).flex_none().text_size(11).font_family(MARK_FONT).child(ch);
 
 const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
 const TAB = "review-mode.tab";
@@ -30,8 +39,6 @@ const READ = "review-mode.read";
 const REVIEWERS_SHOWN = 4;
 
 const base = (path) => path.slice(path.lastIndexOf("/") + 1);
-// A theme colour with alpha ("40" of "ff"), or null if it isn't #rrggbb[aa].
-const faint = (color, alpha) => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color ?? "") ? `${color.slice(0, 7)}${alpha}` : null);
 
 // The next file not yet viewed after `current`, going round to the start;
 // null when all are viewed.
@@ -92,51 +99,37 @@ export function shownSteps() {
 
 const REVIEW = { REQUESTED: "requested", APPROVED: "approved", CHANGES_REQUESTED: "changes requested", COMMENTED: "commented", DISMISSED: "dismissed", PENDING: "pending" };
 
-export default class ReviewSide extends View {
-  // The theme file's text colour, read once per theme.
-  ink(cx) {
-    const name = settings().theme;
-    if (name !== this.inkTheme) {
-      this.inkTheme = name;
-      this.inkColor = null;
-      if (name && !checking()) cx.spawn(async (cx) => {
-        try {
-          const file = JSON.parse(await readTextFile(`${appHome()}/themes/${name}.json`));
-          if (this.inkTheme === name && typeof file?.foreground === "string" && /^#[0-9a-f]{6}$/i.test(file.foreground)) { this.inkColor = file.foreground; cx.notify(); }
-        } catch { /* a built-in theme, or unreadable: the app's colour */ }
-      });
-    }
-    return this.inkColor;
-  }
+// A reviewer in the sidebar's marks: ● approved (green), ◆ changes requested
+// (red), ○ asked and not yet answered (blue), ● commented (grey).
+const MARK = { APPROVED: ["●", "green"], CHANGES_REQUESTED: ["◆", "blocked"], REQUESTED: ["○", "working"], COMMENTED: ["●", "muted"] };
 
-  render(cx) {
-    const t = lookOf(theme(), this.ink(cx));
-    // The canvas round the panel stands in for the layout's gaps.
-    const panel = (inner) => v_flex().size_full().bg(t.canvas).pt(8).pr(8).pb(8).line_height(1.25)
-      .child(inner.flex_1().min_h(0).rounded(12).bg(t.background));
+export default class ReviewSide extends View {
+  render() {
+    const t = ink(theme());
+    const green = t.ansi2 ?? t.done;
+    // The sidebar's base: 13 px, medium weight; the card round it is the
+    // layout's (review.json), chrome on chrome as the eric sidebar paints it.
+    const side = v_flex().id("review-side").size_full().min_h(0).bg(t.chrome).text_size(13).font_medium();
     const pr = shared(OPEN);
-    const heading = (right) => h_flex().items_baseline()
-      .child(div().text_size(24).font_extrabold().text_color(t.foreground).child("Your review"))
-      .child(div().flex_1())
-      .when(!!right, (el) => el.child(div().text_size(14).font_bold().text_color(t.muted).child(right)));
     if (!pr) {
-      return panel(v_flex().id("review-side").px(26).py(24).gap(12)
-        .child(heading(null))
-        .child(div().text_size(15).text_color(t.muted).child("Open a pull request to start.")));
+      return side.child(top(t, "Your review", null))
+        .child(div().px(16).text_size(12).text_color(t.muted).child("Open a pull request to start."));
     }
     const { snap, viewed, steps, done, action } = shownSteps();
-    const green = t.ansi2 ?? t.done;
     const onAccent = t.accent_foreground ?? t.background;
 
-    const step = (s, i) => h_flex().gap(14)
-      .child(div().size(30).flex_none().rounded_full().flex().items_center().justify_center()
-        .when(s.state === "done", (el) => el.bg(green))
-        .when(s.state === "now", (el) => el.bg(t.accent))
-        .when(s.state === "todo", (el) => el.border(2).border_color(t.border))
-        .child(div().text_size(14).font_extrabold().text_color(s.state === "todo" ? t.dim : onAccent).child(s.state === "done" ? "✓" : String(i + 1))))
-      .child(v_flex().flex_1().min_w(0).gap(2).pt(4)
-        .child(div().text_size(16).font_extrabold().text_color(s.state === "todo" ? t.muted : t.foreground).when(s.state === "done", (el) => el.line_through()).child(s.title))
-        .child(div().text_size(14).line_height("20px").text_color(t.muted).child(s.sub)));
+    // A step as the sidebar draws a conversation: its mark (✓ done, ● now,
+    // ○ to do) and title, then what it says; the step to do now has the
+    // sidebar's selected tint.
+    const step = (s, i) => v_flex().id(`step-${i}`).min_h(40).flex_none().px(10).py(5).gap(2).justify_center().rounded(8)
+      .when(s.state === "now", (el) => el.bg(t.selected))
+      .child(h_flex().min_w(0).gap(7).items_center()
+        .child(s.state === "done"
+          ? h_flex().w(12).flex_none().justify_center().child(svg("mods/workspace-chrome/check.svg").size(11).text_color(green))
+          : sym(s.state === "now" ? "●" : "○").text_color(s.state === "now" ? t.accent : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(s.state === "todo" ? t.muted : t.foreground)
+          .when(s.state === "now", (el) => el.font_semibold()).child(s.title)))
+      .child(div().pl(19).text_size(10.5).text_color(t.dim).child(s.sub));
 
     const go = (cx) => {
       if (action.go === "files") setShared(TAB, "files");
@@ -147,28 +140,68 @@ export default class ReviewSide extends View {
       cx.notify();
     };
 
-    const fact = (tone, bold, text) => h_flex().gap(10).items_center()
-      .child(div().size(8).flex_none().rounded(4).bg(tone))
-      .child(div().flex_none().text_size(14).font_bold().text_color(t.foreground).child(bold))
-      .child(div().truncate().text_size(14).text_color(t.muted).child(text));
     const c = pr.checks ?? {};
-    const checkTone = !c.total ? t.dim : c.state === "SUCCESS" ? green : c.state === "FAILURE" || c.state === "ERROR" ? t.blocked : t.working;
-    const reviewTone = { APPROVED: green, CHANGES_REQUESTED: t.blocked, REQUESTED: t.working };
+    const running = !!c.total && (c.state === "PENDING" || c.state === "EXPECTED");
+    const checkTone = !c.total ? t.dim : c.state === "SUCCESS" ? green : c.state === "FAILURE" || c.state === "ERROR" ? t.blocked : running ? t.working : t.muted;
+    const reviewers = pr.reviewers ?? [];
+    const labels = pr.labels ?? [];
+    const row = (id) => h_flex().id(id).h(24).flex_none().px(10).gap(7).items_center().rounded(8);
 
-    return panel(v_flex().id("review-side").px(26).py(24).gap(22)
-      .child(v_flex().gap(12)
-        .child(heading(`${done} of ${steps.length}`))
-        .child(h_flex().h(6).rounded(3).bg(t.chrome).child(div().h(6).rounded(3).bg(t.accent).w(`${(100 * done) / steps.length}%`))))
-      .child(v_flex().gap(18).children(steps.map(step)))
-      .when(!!action, (el) => el.child(h_flex().id("review-action").gap(10).py(12).rounded(10).bg(t.accent).items_center().justify_center().cursor_pointer()
-        .on_click((_e, cx) => go(cx))
-        .child(div().text_size(15).font_extrabold().text_color(onAccent).child(action.label))
-        .when(!!action.key, (el) => el.child(div().px(6).py(1).rounded(5).bg(faint(onAccent, "40") ?? t.accent).text_size(12).text_color(onAccent).child(action.key)))))
+    return side
+      .child(top(t, "Your review", `${done} of ${steps.length}`))
+      .child(v_flex().flex_none().px(8).gap(3)
+        .child(div().flex_none().mx(10).mb(5).h(3).rounded(2).bg(t.border)
+          .child(div().h(3).rounded(2).bg(t.accent).w(`${(100 * done) / steps.length}%`)))
+        .children(steps.map(step))
+        .when(!!action, (el) => el.child(h_flex().id("review-action").mx(2).mt(6).h(30).flex_none().gap(8).rounded(8).bg(t.accent)
+          .items_center().justify_center().cursor_pointer()
+          .hover((s) => s.opacity(0.9))
+          .on_click((_e, cx) => go(cx))
+          .child(div().text_size(12.5).font_semibold().text_color(onAccent).child(action.label))
+          .when(!!action.key, (el) => el.child(div().px(5).rounded(4).bg(fade(onAccent, "33")).text_size(10.5).text_color(onAccent).child(action.key))))))
       .child(div().flex_1())
-      .child(v_flex().gap(8).pt(16).border_t(1).border_color(t.border)
-        .child(fact(checkTone, "Checks", c.total ? `${c.passed} of ${c.total} passed` : "none"))
-        .children((pr.reviewers ?? []).slice(0, REVIEWERS_SHOWN).map((r) => fact(reviewTone[r.state] ?? t.dim, r.name, REVIEW[r.state] ?? r.state.toLowerCase())))
-        .when((pr.reviewers ?? []).length > REVIEWERS_SHOWN, (el) => el.child(div().text_size(14).text_color(t.muted).child(`and ${pr.reviewers.length - REVIEWERS_SHOWN} more reviewers`)))
-        .child(div().text_size(14).text_color(t.muted).child(pr.labels?.length ? pr.labels.join(" · ") : "No labels"))));
+      // Pinned at the foot, as the sidebar's Reviews are.
+      .child(v_flex().flex_none().px(8).pt(8).pb(10).gap(3).border_t(1).border_color(t.border)
+        .child(heading(t, "h-checks", "Checks", c.total || null, checkTone))
+        .child(row("review-side-checks")
+          .child(running
+            ? h_flex().w(12).flex_none().justify_center().child(svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900))
+            : sym("●").text_color(checkTone))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(t.foreground)
+            .child(c.total ? `${c.passed} of ${c.total} passed` : "No checks")))
+        .child(heading(t, "h-reviewers", "Reviewers", reviewers.length || null, t.dim).mt(5))
+        .when(!reviewers.length, (el) => el.child(div().px(10).text_size(11).text_color(t.dim).child("No reviewers")))
+        .children(reviewers.slice(0, REVIEWERS_SHOWN).map((r, i) => {
+          const [ch, tone] = MARK[r.state] ?? ["○", "dim"];
+          const color = tone === "green" ? green : t[tone];
+          return row(`reviewer-${i}`)
+            .child(sym(ch).text_color(color))
+            .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(t.foreground).child(r.name))
+            .child(div().flex_none().text_size(10.5).text_color(r.state === "REQUESTED" ? t.dim : color).child(REVIEW[r.state] ?? r.state.toLowerCase()));
+        }))
+        .when(reviewers.length > REVIEWERS_SHOWN, (el) => el.child(div().px(10).text_size(11).text_color(t.dim).child(`and ${reviewers.length - REVIEWERS_SHOWN} more`)))
+        .child(heading(t, "h-labels", "Labels", labels.length || null, t.dim).mt(5))
+        .child(labels.length
+          ? h_flex().flex_wrap().gap(4).px(10).py(2).children(labels.map((name) => div().px(6).rounded(5).border(1).border_color(t.border)
+            .text_size(10.5).text_color(t.muted).child(name)))
+          : div().px(10).text_size(11).text_color(t.dim).child("No labels")));
   }
+}
+
+// The sidebar's pieces: its top line ("Work"), small and dim; a section
+// heading with its count pill and a rule.
+function top(t, left, right) {
+  return h_flex().h(31).flex_none().pl(16).pr(12).gap(8).items_center().text_size(11.5).text_color(t.dim)
+    .child(div().child(left)).child(div().flex_1()).when(!!right, (el) => el.child(div().text_size(10.5).child(right)));
+}
+
+function pill(n, color) {
+  return h_flex().h(15).px(5).flex_none().items_center().rounded(7).bg(fade(color, "24")).text_size(10.5).font_semibold().text_color(color).child(String(n));
+}
+
+function heading(t, id, label, count, color) {
+  return h_flex().id(id).h(24).flex_none().px(6).gap(5).items_center().text_size(11)
+    .child(div().font_semibold().text_color(t.muted).child(label))
+    .when(count !== null && count !== undefined, (el) => el.child(pill(count, color)))
+    .child(div().flex_1().h(1).bg(t.border));
 }

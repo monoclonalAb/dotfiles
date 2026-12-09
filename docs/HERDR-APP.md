@@ -17,7 +17,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | --- | --- |
 | [`herdr-app/keys.json`](../herdr-app/keys.json) | Every key. `global` keeps the app's `Cmd` keys and the `C-a` prefix keys that map to app commands; `layout:eric` adds the keys that need this repository's mods |
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
-| [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar and three columns, one Review mode mod each |
+| [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar like the tab bar and three cards (the sidebar's on either side, a pane's in the middle), one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
 | [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
@@ -57,6 +57,7 @@ stay out of the repository. Two consequences:
    cannot be links either. `spaces-tree` keeps its pull-request icons and the
    `eric` layout's Settings preview as text in `main.js` and writes them as hidden
    files in its own folder (`.pr-*.svg`, `.layout-preview.svg`) when it starts;
+   `review-nav` and `review-page` do the same with their `.pr-*.svg`;
    hidden files do not reload the mod. JSON files (layouts, themes, keys) are
    fine as links.
 
@@ -537,26 +538,31 @@ The groups:
 `review` layout. `C-a p` there brings back the `eric` layout. The
 [Review mode plan](plans/active/2026-11-25-review-mode.md) builds it in steps;
 so far it lists your pull requests and shows one's description, diff (file by
-file) and checks, with a checklist of the review beside them. Its design is the
-Paper file "Review", frames "D · Mix". Example:
+file) and checks, with a checklist of the review beside them. It looks like the
+`eric` layout: the same frosted window, a top bar drawn like the tab bar with
+the pull request's tabs as its pills, the sidebar's card, headings and rows on
+either side, and a pane's card with a pane header in the middle. Its design is
+the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
+(earlier designs are on its "Archive" page). Example:
 
 1. 10:00: you are in `fix login`, with the `dotfiles` repository folded in the
    sidebar and Files showing in the right-hand panel. `C-a p` shows Review mode.
    On the left, **Needs your review** lists the open pull requests waiting for
    your review, then **Yours** the open ones you wrote, each with its state.
 2. 10:01: `j` twice and `Enter` (or a click) opens `example-app #42` on its
-   **Description** tab: its state, title, who wants to merge which branch into
-   which, its size, and its text. The list stays on the left. On the right,
+   **Description** tab. The middle card's header shows its title, repository
+   and state; below it, who wants to merge which branch into which, its size,
+   and its text. The list stays on the left. On the right,
    **Your review** lists four steps: read the description, read the files,
    walk the tour, submit. The last two are not available yet.
-3. 10:02: `Enter` again (or the **Files** tab, or **Start with the files**)
+3. 10:02: `Enter` again (or **Files** in the top bar, or **Start with the files**)
    turns the left into the pull request's files and shows the first one's
    diff. `j`/`k` go through the files; `v` (or **Viewed** above the diff)
    ticks the shown file. The checklist counts the ticks and offers **Next
-   file**, the next one not yet viewed. `Esc` (or `← All pull requests`) goes
+   file**, the next one not yet viewed. `Esc` (or **All pull requests**) goes
    back to the list and the description; Files opens on the same file again.
    **Checks** says whether the checks passed and links to them on GitHub.
-4. 10:05: `C-a p` again. You are back in `fix login`, `dotfiles` is still
+4. 10:05: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
    folded and the panel still shows Files. Next time, `#42` is still open.
 
 The list is GitHub's pull request search, as `gh search prs --state=open
@@ -605,10 +611,12 @@ any time. Viewed ticks are saved in the pull request's state file (below), per
 snapshot, so a new snapshot starts unticked.
 
 The columns are three mods: `review-nav` (left: your pull requests, or the open
-one's files), `review-page` (middle: the open pull request under its tabs; with
-props `{ "part": "bar" }` it is also the top bar that drags the window) and
-`review-side` (right: the Your review checklist, with checks, reviewers and
-labels at its foot). The open pull request is the shared `review-mode.open`,
+one's files), `review-page` (middle: the open pull request; with props
+`{ "part": "bar" }` it is also the top bar that drags the window and holds the
+tabs) and `review-side` (right: the Your review checklist, with checks,
+reviewers and labels at its foot). The cards round them (fill, border, corners)
+are drawn by [`review.json`](../herdr-app/layouts/review.json) with the `eric`
+layout's sidebar and pane values, which a test compares with `eric.json`. The open pull request is the shared `review-mode.open`,
 which `review-nav` sets and the other two show, as with its snapshot
 (`review-mode.snapshot`), the file shown (`review-mode.file`), its Viewed files
 (`review-mode.viewed`) and the tab (`review-mode.tab`), which any of them can

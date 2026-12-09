@@ -1,7 +1,8 @@
 // Review mode's left column: your open pull requests and review requests
 // (step 2), then the open pull request's files (step 3) and tour (step 4).
 // Review mode is the `review` layout (C-a p from `eric`, C-a p again goes
-// back); docs/plans/active/2026-11-25-review-mode.md builds it step by step.
+// back); docs/plans/active/2026-11-25-review-mode.md builds it step by step,
+// and the Paper file "Review" (frames "E · Herdr look") is its design.
 //
 // The list is GitHub's issue search, the one `gh search prs` uses (it alone
 // says when results may be incomplete), every page up to GitHub's 1000-result
@@ -10,15 +11,45 @@
 // shows. j/k or the arrows move, Enter or a click opens: the open pull request
 // goes to the shared OPEN for the other two columns.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { appHome, checking, exec, home, props, readTextFile, settings, setShared, shared, theme, window, writeTextFile } from "herdr";
-// The Paper design's look (file "Review", frames "D · Mix"): the theme's
-// see-through surfaces made solid, and the theme file's own text colour,
-// which the app swaps for near-black in panels.
-const solid = (c) => (/^#[0-9a-f]{8}$/i.test(c ?? "") ? c.slice(0, 7) : c);
-export function lookOf(t, ink) {
-  return { ...t, background: solid(t.background), canvas: solid(t.canvas), chrome: solid(t.chrome), foreground: ink ?? t.foreground };
+
+// The eric layout's look, as its sidebar (spaces-tree) draws it: this column
+// is a frosted chrome card like the sidebar, with its headings, counts and
+// two-line rows. The sidebar's greys move one step toward the text colour so
+// small text reads on the frosted glass (spaces-tree's `ink`, copied: a mod
+// cannot import another's file).
+export function mixHex(a, b, k) {
+  const ok = (c) => /^#[0-9a-f]{6}$/i.test(c ?? "");
+  if (!ok(a) || !ok(b)) return a;
+  const at = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return "#" + [0, 1, 2].map((i) => Math.round(at(a, i) + (at(b, i) - at(a, i)) * k).toString(16).padStart(2, "0")).join("");
+}
+export const ink = (t) => ({ ...t, muted: mixHex(t.muted, t.foreground, 0.5), dim: mixHex(t.dim, t.foreground, 0.5) });
+const fade = (hex, alpha) => (/^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex + alpha : hex);
+
+// GitHub's pull request icons (Lucide), as the sidebar draws its pull
+// requests. svg() loads only files inside the app's folder, and this file is a
+// link into the dotfiles repository, so init writes them beside it as hidden
+// files (hidden files do not reload the mod).
+export const PR_ICONS = {
+  open: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>',
+  draft: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M18 6V5"/><path d="M18 11v-1"/><path d="M6 9v12"/></svg>',
+};
+const prIcon = (draft) => `mods/review-nav/.pr-${draft ? "draft" : "open"}.svg`;
+// A write refused because another copy wrote first is fine once the file holds the icon.
+async function writeIcons() {
+  for (const [state, text] of Object.entries(PR_ICONS)) {
+    const path = `${appHome()}/mods/review-nav/.pr-${state}.svg`;
+    const current = await readTextFile(path).catch(() => null);
+    if (current === text) continue;
+    try {
+      await writeTextFile(path, text, current);
+    } catch (e) {
+      if (await readTextFile(path).catch(() => null) !== text) throw e;
+    }
+  }
 }
 
 
@@ -298,6 +329,16 @@ export default class ReviewNav extends View {
     this.error = null;
     this.loading = false;
     this.warm = props()?.part === "warm";
+    this.icons = false;
+    if (!checking()) {
+      cx.spawn(async (cx) => {
+        try {
+          await writeIcons();
+          this.icons = true;
+        } catch { /* the branch icon stands in */ }
+        cx.notify();
+      });
+    }
     if (this.warm) {
       if (checking()) return;
       // Loads when the saved list is 2 minutes old and the window shows,
@@ -554,63 +595,54 @@ export default class ReviewNav extends View {
       const snap = shared(SNAPSHOT);
       if (snap?.pr === toggle.pr && snap.snapshot === toggle.snapshot) this.tick(toggle.path, cx);
     }
-    const t = lookOf(theme(), this.ink(cx));
-    return v_flex().id("review-nav").size_full().bg(t.canvas).pt(28).pl(20).pr(12).pb(24).line_height(1.25).track_focus(this.handle)
+    const t = ink(theme());
+    // The sidebar's base: 13 px, medium weight; the card round it is the
+    // layout's (review.json), chrome on chrome as the eric sidebar paints it.
+    return v_flex().id("review-nav").size_full().min_h(0).bg(t.chrome).text_size(13).font_medium().track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .children(this.inFiles() ? this.renderFiles(t) : this.renderList(t));
   }
 
-  // The theme file's text colour, read once per theme.
-  ink(cx) {
-    const name = settings().theme;
-    if (name !== this.inkTheme) {
-      this.inkTheme = name;
-      this.inkColor = null;
-      if (name && !checking()) cx.spawn(async (cx) => {
-        try {
-          const file = JSON.parse(await readTextFile(`${appHome()}/themes/${name}.json`));
-          if (this.inkTheme === name && typeof file?.foreground === "string" && /^#[0-9a-f]{6}$/i.test(file.foreground)) { this.inkColor = file.foreground; cx.notify(); }
-        } catch { /* a built-in theme, or unreadable: the app's colour */ }
-      });
-    }
-    return this.inkColor;
-  }
-
   renderList(t) {
     const open = shared(OPEN)?.url;
-    const note = (id, text, color) => div().id(id).px(12).py(2).text_size(13).text_color(color).child(text);
+    const note = (id, text, color) => div().id(id).flex_none().px(10).py(2).text_size(11).text_color(color).child(text);
+    // reveal() counts these children: each section's heading, its notes, its rows.
     const rows = [];
     for (const s of this.list?.sections ?? []) {
-      rows.push(h_flex().id(`h-${s.key}`).px(12).pt(18).pb(8).gap(8).items_baseline()
-        .child(div().text_size(12).font_extrabold().text_color(t.dim).child(s.title.toUpperCase()))
-        .child(div().text_size(12).font_semibold().text_color(t.dim).child(String(s.prs.length))));
+      rows.push(heading(t, `h-${s.key}`, s.title, s.prs.length, s.key === "review" ? t.done : t.dim).when(rows.length > 0, (el) => el.mt(8)));
       if (s.more) rows.push(note(`more-${s.key}`, `${s.more} more on GitHub`, t.muted));
       if (s.incomplete) rows.push(note(`partial-${s.key}`, "GitHub's search may be missing pull requests", t.working));
       if (s.missing) rows.push(note(`missing-${s.key}`, `${s.missing} could not be loaded`, t.working));
-      for (const p of s.prs) {
-        const tone = toneOf(t, p.chip);
-        rows.push(h_flex().id(`pr-${s.key}-${p.id}`).gap(12).px(12).py(10).rounded(10)
-          .when(p.url === this.selected, (el) => el.bg(t.background))
-          .when(p.url !== this.selected, (el) => el.hover((st) => st.bg(t.hover)))
-          .on_click((_e, cx) => { this.handle.focus(); this.open(p, cx); cx.notify(); })
-          .child(div().w(8).flex_none().pt(8).child(div().size(8).rounded(4).bg(tone)))
-          .child(v_flex().flex_1().min_w(0).gap(3)
-            .child(div().truncate().text_size(15).text_color(t.foreground).when(p.url === open, (el) => el.font_extrabold()).when(p.url !== open, (el) => el.font_semibold()).child(p.title))
-            .child(h_flex().min_w(0)
-              .child(div().truncate().text_size(13).text_color(t.muted).child(`${p.repo} #${p.number} · `))
-              .child(div().flex_none().text_size(13).font_bold().text_color(tone).child(CHIPS[p.chip])))));
-      }
+      for (const p of s.prs) rows.push(this.prRow(p, s.key, open, t));
     }
-    const status = this.error ? this.error : this.loading && !this.list ? "Loading your pull requests…" : this.list && !this.prs().length && !this.list.sections.some((s) => s.missing) ? "No open pull requests." : null;
+    const count = this.prs().length;
+    const status = this.error ? this.error : this.loading && !this.list ? "Loading your pull requests…" : this.list && !count && !this.list.sections.some((s) => s.missing) ? "No open pull requests." : null;
     return [
-      h_flex().px(12).pt(4).items_baseline()
-        .child(div().text_size(22).font_extrabold().text_color(t.foreground).child("Pull requests"))
-        .child(div().flex_1())
-        .when(this.loading && !!this.list, (el) => el.child(div().text_size(13).text_color(t.dim).child("Refreshing…"))),
-      ...(status ? [div().px(12).pt(12).text_size(14).text_color(this.error ? t.blocked : t.muted).child(status)] : []),
-      v_flex().id("review-nav-list").flex_1().overflow_y_scrollbar().track_scroll(this.scroll).gap(2).pb(8).children(rows),
-      keysHint(t, [["j", "k"], "move", ["↵"], "open"]),
+      top(t, div().child("Pull requests"), this.loading && !!this.list ? working(t, "Refreshing") : null),
+      ...(status ? [div().flex_none().px(16).pb(8).text_size(12).text_color(this.error ? t.blocked : t.muted).child(status)] : []),
+      v_flex().id("review-nav-list").flex_1().min_h(0).px(8).pb(14).gap(3).overflow_y_scrollbar().track_scroll(this.scroll).children(rows),
+      foot(t, count ? `${count} pull request${count === 1 ? "" : "s"}` : "", "j k move · ↵ open"),
     ];
+  }
+
+  // A pull request as the sidebar draws a conversation: its icon in its
+  // state's colour and its title, then its repository, number and state.
+  // The keyboard's row has the sidebar's selected tint; the open one says so.
+  prRow(p, key, open, t) {
+    const tone = toneOf(t, p.chip);
+    const here = p.url === this.selected;
+    return v_flex().id(`pr-${key}-${p.id}`).h(40).flex_none().px(10).gap(2).justify_center().rounded(8).cursor_pointer()
+      .when(here, (el) => el.bg(t.selected))
+      .when(!here, (el) => el.hover((st) => st.bg(t.hover)))
+      .on_click((_e, cx) => { this.handle.focus(); this.open(p, cx); cx.notify(); })
+      .child(h_flex().min_w(0).gap(7).items_center()
+        .child(svg(this.icons ? prIcon(p.draft) : "mods/workspace-chrome/git-branch.svg").size(12).flex_none().text_color(tone))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(p.draft ? t.muted : t.foreground)
+          .when(p.url === open, (el) => el.font_semibold()).child(p.title))
+        .when(p.url === open, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("open"))))
+      .child(h_flex().pl(19).min_w(0).text_size(10.5)
+        .child(div().min_w(0).truncate().text_color(t.dim).child(`${p.repo.split("/").pop()} #${p.number} · `))
+        .child(div().flex_none().font_semibold().text_color(tone).child(CHIPS[p.chip])));
   }
 
   renderFiles(t) {
@@ -620,46 +652,45 @@ export default class ReviewNav extends View {
     const viewed = new Set(v && snap?.status === "ready" && v.snapshot === snap.snapshot && v.pr === snap.pr ? v.paths : []);
     const at = shared(FILE)?.path;
     const status = this.error ?? (snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error : null);
-    const ready = t.ansi2 ?? t.done;
     const rows = files.map((f, i) => {
       const slash = f.path.lastIndexOf("/");
       const seen = viewed.has(f.path);
-      return h_flex().id(`file-${i}`).gap(12).px(12).py(10).rounded(10)
-        .when(f.path === at, (el) => el.bg(t.background))
-        .when(f.path !== at, (el) => el.hover((st) => st.bg(t.hover)))
+      const on = f.path === at;
+      return v_flex().id(`file-${i}`).h(40).flex_none().px(10).gap(2).justify_center().rounded(8).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected))
+        .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
         .on_click((_e, cx) => { this.handle.focus(); setShared(FILE, { pr: snap.pr, snapshot: snap.snapshot, path: f.path }); cx.notify(); })
-        .child(div().id(`tick-${i}`).w(18).flex_none().pt(2).cursor_pointer()
-          .on_click((_e, cx) => { this.handle.focus(); this.tick(f.path, cx); })
-          .child(tickBox(t, seen)))
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().truncate().text_size(15).text_color(seen ? t.muted : t.foreground).when(f.path === at, (el) => el.font_extrabold()).when(f.path !== at, (el) => el.font_semibold()).child(f.path.slice(slash + 1)))
-          .child(div().truncate().text_size(12).font_family(mono()).text_color(t.dim).child(slash > 0 ? f.path.slice(0, slash + 1) : "top folder")))
-        .child(v_flex().w(64).flex_none().items_end().gap(3)
-          .when(f.too_large, (el) => el.child(div().text_size(12).font_family(mono()).text_color(t.dim).child(f.binary ? "binary" : "large")))
-          .when(!f.too_large, (el) => el
-            .child(div().text_size(12).font_family(mono()).text_color(ready).child(`+${f.additions}`))
-            .child(div().text_size(12).font_family(mono()).text_color(t.blocked).child(`−${f.deletions}`))));
+        .child(h_flex().min_w(0).gap(7).items_center()
+          .child(div().id(`tick-${i}`).w(12).flex_none().cursor_pointer()
+            .on_click((_e, cx) => { this.handle.focus(); this.tick(f.path, cx); })
+            .child(tickBox(t, seen)))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(seen ? t.dim : t.foreground)
+            .when(on, (el) => el.font_semibold()).child(f.path.slice(slash + 1)))
+          .child(h_flex().flex_none().gap(5).text_size(10.5).font_family(mono())
+            .when(f.too_large, (el) => el.child(div().text_color(t.dim).child(f.binary ? "binary" : "large")))
+            .when(!f.too_large, (el) => el
+              .child(div().text_color(t.ansi2 ?? t.done).child(`+${f.additions}`))
+              .child(div().text_color(t.blocked).child(`−${f.deletions}`)))))
+        .child(div().pl(19).min_w(0).truncate().text_size(10.5).font_family(mono()).text_color(t.dim).child(slash > 0 ? f.path.slice(0, slash + 1) : "top folder"));
     });
+    const seen = files.filter((f) => viewed.has(f.path)).length;
+    const back = h_flex().id("review-nav-back").gap(4).items_center().cursor_pointer().hover((st) => st.text_color(t.foreground))
+      .on_click((_e, cx) => { this.handle.focus(); setShared(TAB, "description"); cx.notify(); })
+      .child(svg("mods/workspace-chrome/chevron-left.svg").size(11).flex_none())
+      .child("All pull requests");
     return [
-      h_flex().px(12).pt(4).pb(10).gap(8).items_center()
-        .child(div().id("review-nav-back").text_size(15).font_bold().text_color(t.accent).cursor_pointer()
-          .on_click((_e, cx) => { this.handle.focus(); setShared(TAB, "description"); cx.notify(); })
-          .child("← All pull requests"))
-        .child(keyChip(t, "esc")),
-      h_flex().px(12).pt(4).pb(12).items_baseline()
-        .child(div().text_size(22).font_extrabold().text_color(t.foreground).child("Files"))
-        .child(div().flex_1())
-        .when(files.length > 0, (el) => el.child(div().text_size(13).font_bold().text_color(t.muted).child(`${files.filter((f) => viewed.has(f.path)).length} of ${files.length} viewed`))),
-      ...(status ? [div().px(12).pb(8).text_size(14).text_color(this.error || snap?.status === "error" ? t.blocked : t.muted).child(status)] : []),
+      top(t, back, snap?.status === "loading" ? working(t, "Snapshot") : null),
+      ...(status ? [div().flex_none().px(16).pb(8).text_size(12).text_color(this.error || snap?.status === "error" ? t.blocked : t.muted).child(status)] : []),
+      div().flex_none().px(8).child(heading(t, "h-files", "Files", files.length || null, seen && seen === files.length ? (t.ansi2 ?? t.done) : t.dim)),
       ...(files.length && snap.changed_files > files.length
-        ? [div().px(12).pb(6).text_size(13).text_color(t.working).child(`${snap.changed_files - files.length} more files not listed`)] : []),
-      v_flex().id("review-nav-files").flex_1().overflow_y_scrollbar().track_scroll(this.fileScroll).gap(2).pb(8).children(rows),
-      keysHint(t, [["j", "k"], "file", ["v"], "viewed"]),
+        ? [div().flex_none().px(18).py(2).text_size(11).text_color(t.working).child(`${snap.changed_files - files.length} more files not listed`)] : []),
+      v_flex().id("review-nav-files").flex_1().min_h(0).px(8).pt(3).pb(14).gap(3).overflow_y_scrollbar().track_scroll(this.fileScroll).children(rows),
+      foot(t, files.length ? `${seen} of ${files.length} viewed` : "", "j k file · v viewed · esc back"),
     ];
   }
 }
 
-// The UI font is the layout's; code and keys use the terminal font.
+// The UI font is the layout's; code and paths use the terminal font.
 const mono = () => settings().font_family ?? "Maple Mono NF";
 
 // A state's colour: green ready, red when something blocks, blue while
@@ -668,22 +699,40 @@ function toneOf(t, chip) {
   return { ready: t.ansi2 ?? t.done, failing: t.blocked, conflicts: t.blocked, changes: t.blocked, running: t.working, review: t.working, blocked: t.working }[chip] ?? t.dim;
 }
 
-function keyChip(t, k) {
-  return div().px(6).py(1).rounded(5).bg(t.chrome).text_size(12).font_family(mono()).text_color(t.muted).child(k);
+// The sidebar's pieces. Its top line ("Work"): small and dim, with room on
+// the right; a section heading: label, count pill and a rule; the footer
+// line of the conversation picker.
+function top(t, left, right) {
+  return h_flex().h(31).flex_none().pl(16).pr(12).gap(8).items_center().text_size(11.5).text_color(t.dim)
+    .child(left).child(div().flex_1()).when(!!right, (el) => el.child(right));
 }
 
-// Keys at the column's foot: [["j", "k"], "move", ["↵"], "open"].
-function keysHint(t, parts) {
-  const row = h_flex().px(12).pt(8).gap(6).items_center();
-  parts.forEach((part, i) => {
-    if (Array.isArray(part)) part.forEach((k) => row.child(keyChip(t, k)));
-    else row.child(div().text_size(13).text_color(t.dim).child(part)).when(i < parts.length - 1, (el) => el.child(div().w(8)));
-  });
-  return row;
+function pill(n, color) {
+  return h_flex().h(15).px(5).flex_none().items_center().rounded(7).bg(fade(color, "24")).text_size(10.5).font_semibold().text_color(color).child(String(n));
+}
+
+function heading(t, id, label, count, color) {
+  return h_flex().id(id).h(24).flex_none().px(6).gap(5).items_center().text_size(11)
+    .child(div().font_semibold().text_color(t.muted).child(label))
+    .when(count !== null && count !== undefined, (el) => el.child(pill(count, color)))
+    .child(div().flex_1().h(1).bg(t.border));
+}
+
+function working(t, text) {
+  return h_flex().flex_none().gap(5).items_center().text_size(10.5)
+    .child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900))
+    .child(text);
+}
+
+function foot(t, left, keys) {
+  return h_flex().h(30).flex_none().px(16).gap(12).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
+    .child(div().flex_1().min_w(0).truncate().child(left))
+    .child(div().flex_none().child(keys));
 }
 
 function tickBox(t, on) {
   return on
-    ? div().size(16).rounded(4).bg(t.ansi2 ?? t.done).flex().items_center().justify_center().child(div().text_size(11).font_black().text_color(t.accent_foreground ?? t.background).child("✓"))
-    : div().size(16).rounded(4).border(1).border_color(t.input ?? t.border);
+    ? div().size(12).rounded(3).bg(t.ansi2 ?? t.done).flex().items_center().justify_center()
+      .child(svg("mods/workspace-chrome/check.svg").size(9).text_color(t.accent_foreground ?? t.background))
+    : div().size(12).rounded(3).border(1).border_color(t.input ?? t.border);
 }
