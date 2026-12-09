@@ -395,6 +395,20 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(again, tour)
         self.assertEqual(len(self.runs()), 1, "the second tour of the snapshot comes from the cache")
 
+    def test_a_changed_file_under_100_kb_reaches_the_agent_whole_even_with_long_lines(self):
+        self.base_repo()
+        self.write("app.min.js", "x" * 1500 + "OLD_VALUE\n")
+        base = self.commit("minified")
+        self.git("switch", "-q", "-c", "feature")
+        self.write("app.min.js", "x" * 1500 + "NEW_VALUE\n")
+        head = self.commit("a new value at the end of a long line")
+        self.publish(head, base)
+        snapshot, _ = self.answer("snapshot", LINK)
+        self.fake_pi(reply=self.reply(["H1"]))
+        self.answer("tour", LINK, snapshot["snapshot"])
+        [run] = self.runs()
+        self.assertIn("=== app.min.js ===\n" + "x" * 1500 + "NEW_VALUE\n=== end of app.min.js ===", run["prompt"])
+
     def test_the_agent_has_no_tools_and_no_github_login(self):
         snap = self.snapshot_of_feature()
         self.fake_pi(reply=self.reply(["H1", "H2", "H3", "H4"]))
