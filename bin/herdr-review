@@ -8,7 +8,10 @@ the only agent in the same tab.
 
 In the Herdr desktop app the same keys open it through the popups mod
 (herdr-app/mods/popups), which names the agent's herdr-core terminal in
-HERDR_REVIEW_TERMINAL; from a shell pane in the app (HC_TERMINAL_ID), the target
+HERDR_REVIEW_TERMINAL. For an agent on another computer the mod runs this script
+on that computer, with the address that computer knows (t9, not eric/t9), so
+its own hc finds and sends to the agent. From a shell pane in the app
+(HC_TERMINAL_ID), the target
 is the only agent in that pane's tab. Comments then go through `hc send`, which,
 like `herdr agent prompt`, refuses an agent that is waiting on a question.
 

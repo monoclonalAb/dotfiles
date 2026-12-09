@@ -3,7 +3,8 @@
 //
 //   popups.task           Pi Tasks (herdr/plugins/task-launcher), from the focused pane's folder;
 //                         in another computer's Space the form runs there (see remoteTask)
-//   popups.review         tuicr on the focused agent's changes (bin/herdr-review)
+//   popups.review         tuicr on the focused agent's changes (bin/herdr-review); for
+//                         an agent on another computer it runs there (see remoteReview)
 //   popups.review-branch  the same for its whole branch (herdr-review --branch)
 //   popups.scrollback     the focused terminal's history in $EDITOR
 //   popups.pr-review      asks for a pull request's link, then starts its /rho audit
@@ -39,6 +40,13 @@ const HANDOFF_VERSION = [0, 3];
 
 // The computer a Space lives on (`hc machine ls` name), null for this one.
 export const machineOf = (spaceId, list) => list.find((space) => space.id === spaceId)?.machine ?? null;
+
+// A terminal's address as its own computer knows it: "eric/t9" here is "t9" on eric.
+export function addressOn(machine, address) {
+  if (!machine) return address;
+  if (!address.startsWith(`${machine}/`)) throw new Error(`${address} is not on ${machine}.`);
+  return address.slice(machine.length + 1);
+}
 
 // The launcher's version from its herdr-plugin.toml, as [major, minor], or null.
 export function launcherVersion(toml) {
@@ -120,14 +128,17 @@ export default class Popups extends View {
     }
     if (command === "review" || command === "review-branch") {
       const agent = this.reviewTarget();
-      if (agent.address.includes("/")) throw new Error("Reviewing an agent on another machine is not supported.");
       const t = terminals().find((x) => x.address === agent.address);
       const cwd = t?.foreground?.cwd || t?.cwd;
       if (!cwd) throw new Error(`${agent.address} has no working directory.`);
+      const title = command === "review" ? "Review changes" : "Review branch";
+      const flags = command === "review-branch" ? ["--branch"] : [];
+      const machine = machineOf(agent.space, spaces());
+      if (machine) return this.remoteReview(machine, addressOn(machine, agent.address), cwd, title, flags);
       return this.open({
-        title: command === "review" ? "Review changes" : "Review branch", cwd, width: 0.95, height: 0.9,
+        title, cwd, width: 0.95, height: 0.9,
         env: { HERDR_REVIEW_TERMINAL: agent.address },
-        argv: [`${home()}/.local/bin/herdr-review`, ...(command === "review-branch" ? ["--branch"] : [])],
+        argv: [`${home()}/.local/bin/herdr-review`, ...flags],
       });
     }
     if (command === "scrollback") {
@@ -169,6 +180,22 @@ export default class Popups extends View {
     // Not awaited: other popup keys keep working while the form is open.
     this.openHandedOff(machine, address, handoff)
       .catch((e) => notify({ title: `Pi task on ${machine}`, body: String(e?.message ?? e), level: "error" }));
+  }
+
+  // Review an agent on another computer: its changes, tuicr and the agent are all
+  // there, so herdr-review runs there too and sends with that computer's hc,
+  // which knows the agent by its own address (t9, not eric/t9).
+  async remoteReview(machine, address, cwd, title, flags) {
+    const found = await exec("/bin/sh", ["-c", 'printf "%s\\n" "$HOME" && test -x "$HOME/.local/bin/herdr-review"'], { on: machine });
+    const there = found.stdout.split("\n")[0];
+    if (found.code !== 0 || !there.startsWith("/")) {
+      throw new Error(`herdr-review is not set up on ${machine}: pull dotfiles there and link them (dotfiles-link apply).`);
+    }
+    return this.open({
+      title: `${title} on ${machine}`, cwd, machine, path: PATH(there), width: 0.95, height: 0.9,
+      env: { HERDR_REVIEW_TERMINAL: address },
+      argv: [`${there}/.local/bin/herdr-review`, ...flags],
+    });
   }
 
   // Checks once a second (and when the form exits) for the Space the form wrote.

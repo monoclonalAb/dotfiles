@@ -508,6 +508,10 @@ The dialog closes when its program exits; closing it first (click outside or
 - **Review** runs `herdr-review` on the focused agent, or the only agent in the
   tab. `:wq` sends the comments with `hc send`, which refuses an agent waiting on
   a question; the comments then stay in tuicr and go to the clipboard.
+  For an agent on another computer (Settings → Machines) it runs on that
+  computer, where the agent's changes are: its tuicr, theme and clipboard. That
+  computer needs the same dotfiles linked, else you get "herdr-review is not set
+  up on <machine>".
 
 ## Pull request reviews
 
