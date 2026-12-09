@@ -216,6 +216,12 @@ without the interactive interface.
 - [x] Fan-out checklist (owner, 2026-12-08): `pi/prompts/rho/fanout.md`,
       named in `rho.md` and in `plan.md`'s hand-over step. Not yet used on a
       real run.
+- [x] Decisions in the review brief (owner, 2026-12-09), from Zed's
+      [Delta](https://zed.dev/blog/delta-public-beta), where review keeps the
+      agent's conversation: step 6's brief now lists the decisions behind the
+      change as claims to check, and asks for any part of the diff that neither
+      the goal nor a decision explains (own change: its own PR; someone else's:
+      a nit).
 - [ ] Step 2 onward. The review found `/rho` in 17 of 234 sessions, one active
       project whose guide names no way to prove a change, and merged PRs a day
       unchanged from the baseline.
@@ -258,6 +264,12 @@ without the interactive interface.
   confused).
 - **Second opinion from the other model family** (`pi-agent -m other`), so
   review never comes from the model that wrote the change.
+- **The reviewer gets a decisions list, not the session** (2026-12-09): one
+  line per real choice, written by the author, rather than `$PI_SESSION_FILE`,
+  which is long and full of dead ends. Framed as claims to check so the
+  reviewer doesn't adopt them. The scope ask targets "wrong scope", a common
+  correction in the session review; scope parts skip the rerun and the three
+  questions because they are not bugs.
 - **PR review checklist inline, not a file** (2026-11-17): 11 of 20 `/rho`
   uses in two weeks were reviews, the same reason the first three stay inline.
 - **Verification is built into `/rho` and fitted to each project** (owner,
@@ -448,6 +460,19 @@ All on 2026-11-03, from `~/dotfiles` unless noted.
   a dialog, `--match-head-commit`, merge order, the inbox read each turn and
   notes to workers not yet started.
 - Not run: a real fan-out (it starts Spaces and Pi conversations).
+
+2026-12-09, decisions in the review brief:
+
+- Dry run, `pi-agent -m claude -r` reading the linked `rho.md` with a made-up
+  bug-fix session: its step 6 brief listed three decisions, each with what it
+  ruled out, named the planted rename and dependency bump as unexplained and
+  bound for their own PR, and asked for other unexplained parts.
+- Review of this change with the new brief (`pi-agent -m other -f -r`, GPT):
+  two findings, both fixed. A scope nit could be dropped by "rerun every
+  finding", and `AGENT-TOOLS.md` described a broader check than the prompt.
+  Round 2 found the PR checklist's step 5 still sent every finding through
+  the rerun; it now says each bug finding. No round read that one-word fix.
+- Not run: a real `/rho` task with the new step.
 
 ## Risks and recovery
 

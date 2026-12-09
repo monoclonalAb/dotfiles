@@ -210,7 +210,11 @@ restates the goal, writes a done check that can fail, follows a short checklist
 [`pi/prompts/rho/`](../pi/prompts/rho/), refactor, speed or a measured number,
 multi-PR plan, and fan-out), proves the result on real data,
 gets a second opinion from the other model family, and ships a small PR through
-the `pr` skill. It merges its own PR without asking only where
+the `pr` skill. The reviewer is told the decisions behind the change, so it
+checks them instead of guessing intent from the diff, and flags any part that
+neither the goal nor a decision explains. On your own change that part moves
+to its own PR; on someone else's it is a nit. It merges its own PR without
+asking only where
 [`rho-may-merge`](../bin/rho-may-merge) says yes (your own GitHub repositories
 under `~/Desktop/projects/personal/`, worktrees included), CI passed, the last
 review round read the code being merged, every review finding it kept is fixed,
