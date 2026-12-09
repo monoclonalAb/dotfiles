@@ -31,9 +31,9 @@ def analyse(*args):
 def diff_lines(link, snapshot, path):
     """(side, line) of every line of the file's diff, as review-page numbers them."""
     seen, start = set(), 0
+    old = new = 0  # a hunk can go on into the next piece
     while True:
         piece = analyse("diff", link, snapshot, "--from", str(start), "--", path)
-        old = new = 0
         for text in piece["lines"]:
             m = HUNK.match(text)
             if m:

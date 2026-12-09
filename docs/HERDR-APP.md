@@ -734,7 +734,7 @@ The pull request's **review threads** come with the snapshot, from
 [`bin/review-analyse threads`](../bin/review-analyse) (a GraphQL query, never a
 change): each sits as one line under the line it is on, marked resolved or
 outdated. A thread made on an older commit, or on the whole file, sits at the
-top of its file. A click opens the **comment panel** under the diff: the
+top of its file. A file too large to show shows no threads. A click opens the **comment panel** under the diff: the
 thread's comments and a box for a reply. A click on a line opens it on that
 line, and Shift with a click on another line of the same hunk and side makes
 a range. What you type is a **draft**, saved in the state file a moment after
@@ -818,7 +818,8 @@ own storage, which is per mod and props.
   `{ id, path, side, line, start_line, thread, body, updated }`: `side` is
   `RIGHT` for the new lines and `LEFT` for the removed ones, `start_line` is
   null unless it covers several lines, and `thread` is the review thread a
-  reply answers (its path and lines are then the thread's).
+  reply answers; a reply keeps its thread's path, and its `side`, `line` and
+  `start_line` are null.
 - **Snapshot id:** `<head commit>:<merge-base commit>:<base branch>`, full
   hashes, as `bin/review-analyse snapshot` pins them. Branch names cannot
   contain `:`, so the id splits unambiguously, and a pull request moved to
