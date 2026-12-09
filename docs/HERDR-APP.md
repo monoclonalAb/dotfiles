@@ -487,8 +487,10 @@ of the Space you work in. Example:
 opens a checklist of the worktrees that Pi Tasks and the app's worktree dialog
 leave in `~/.herdr/worktrees`. Example:
 
-1. 17:00: you press `C-a C-x`. The popup says "Checking worktrees…" for about
-   ten seconds while it asks git, GitHub and Herdr about each one.
+1. 17:00: you press `C-a C-x`. The list shows at once, from the last check
+   (top line: "Checked 6 min ago · checking again…"). About ten seconds
+   later the new check replaces it in place ("Checked just now"), keeping the
+   row you are on and anything you ticked or unticked.
 2. It lists three groups. **Finished**, already ticked: `update passives and
    non-passives`, whose pull request #321 merged yesterday, and `mcp-idle-stop`,
    whose Space you closed last week. **Your call**, not ticked: `audit issue
@@ -529,8 +531,17 @@ The groups:
   `worktrees.directory` in the app's `settings.json`), Worktrunk's
   `~/.worktrees`, and any linked worktree a Space here was made in. The app
   must be running, since its Spaces decide what is in use.
-- From a shell, `worktree-cleanup --list` prints the groups and changes
-  nothing; `worktree-cleanup` alone is the checklist.
+- The list is kept in `~/.cache/worktree-cleanup/list.json`. The `popups` mod
+  looks every minute while the window shows and runs
+  `worktree-cleanup --refresh --if-older 600`, which checks again, at low
+  priority, only once that list is 10 minutes old. So the list you first see
+  is at most about ten minutes old (older after the window was hidden), and
+  one opened within a minute of a check is not checked again. Only the very
+  first run, with no list kept, waits for "Checking worktrees…". One check
+  runs at a time; a second waits and takes its list. Removing holds the same
+  lock, then drops the removed worktrees from the kept list.
+- From a shell, `worktree-cleanup --list` checks and prints the groups,
+  removing nothing; `worktree-cleanup` alone is the checklist.
 
 ## Review mode
 

@@ -14,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 import termios
+import threading
 import time
 import unittest
 
@@ -35,6 +36,7 @@ open(os.environ["FAKE_LOG"], "a").write(json.dumps(["herdr-app", *args]) + "\n")
 if state.get("app_down"):
     sys.stderr.write("no running Herdr window\n"); sys.exit(1)
 if args == ["ls"]:
+    import time; time.sleep(state.get("slow", 0))
     print(json.dumps({"spaces": state["spaces"]}))
 elif args[:2] == ["do", "space.close"]:
     sid = args[args.index("--id") + 1]
@@ -353,6 +355,47 @@ class Remove(Fixture):
         self.assertTrue(os.path.exists(path))
 
 
+class KeptList(Fixture):
+    def lists(self):
+        return len([c for c in self.calls("herdr-app") if c[1:] == ["ls"]])
+
+    def test_a_kept_list_younger_than_max_age_needs_no_scan(self):
+        self.worktree("done")
+        items, at = wc.refresh(self.env)
+        self.assertEqual([os.path.basename(i["path"]) for i in items], ["done"])
+        self.assertEqual(self.lists(), 1)
+        again, at_again = wc.refresh(self.env, max_age=600)
+        self.assertEqual((again, at_again), (items, at))
+        self.assertEqual(self.lists(), 1, "the kept list, no scan")
+        wc.refresh(self.env, max_age=0)
+        self.assertEqual(self.lists(), 2)
+        self.assertEqual(wc.read_cache(self.env)["items"][0]["group"], wc.FINISHED)
+
+    def test_a_check_started_during_another_takes_its_list(self):
+        item = {"path": "/x/done", "group": wc.FINISHED, "reasons": [], "spaces": [], "conversations": []}
+        got = []
+        with wc.scan_lock(self.env):
+            waiter = threading.Thread(target=lambda: got.append(wc.refresh(self.env)))
+            waiter.start()
+            time.sleep(0.3)
+            self.assertEqual(got, [], "waits for the scan in progress")
+            wc.write_cache(self.env, [item], time.time())
+        waiter.join(10)
+        self.assertEqual(got[0][0], [item])
+        self.assertEqual(self.lists(), 0)
+
+    def test_only_a_list_this_version_wrote_is_used_and_removed_worktrees_leave_it(self):
+        path = Path(self.home, wc.CACHE, "list.json")
+        path.parent.mkdir(parents=True)
+        for text in ("{", '{"version": 0, "at": 1, "items": []}', '{"version": 1, "at": 1, "items": [{"path": 3}]}'):
+            path.write_text(text)
+            self.assertIsNone(wc.read_cache(self.env), text)
+        keep = {"path": "/x/b", "group": wc.KEEP, "reasons": ["1 uncommitted change"], "spaces": [], "conversations": []}
+        wc.write_cache(self.env, [{**keep, "path": "/x/a", "group": wc.FINISHED, "reasons": []}, keep], 123)
+        wc.forget(self.env, {"/x/a"})
+        self.assertEqual(wc.read_cache(self.env), {"version": 1, "at": 123, "items": [keep]})
+
+
 class Checklist(unittest.TestCase):
     def items(self):
         return [{"path": p, "group": g, "reasons": r, "spaces": [], "conversations": [], "size_kb": 10}
@@ -371,6 +414,18 @@ class Checklist(unittest.TestCase):
         lst.move(5)
         self.assertEqual(lst.cursor, 2)
 
+    def test_a_newer_scan_keeps_your_ticks_and_the_highlighted_row(self):
+        lst = wc.Checklist(self.items())
+        lst.toggle()  # untick /a
+        lst.move(1)
+        lst.toggle()  # tick /b
+        newer = self.items()
+        newer.insert(0, {"path": "/new", "group": wc.FINISHED, "reasons": [], "spaces": [], "conversations": [], "size_kb": 1})
+        newer[2]["group"], newer[2]["reasons"] = wc.KEEP, ["pi is working"]  # /b
+        lst.update(newer)
+        self.assertEqual(lst.ticked, {"/new"}, "/a stays unticked, /b is Kept now")
+        self.assertEqual(lst.current()["path"], "/b")
+
     def test_a_ticks_every_finished_row_or_clears_them(self):
         lst = wc.Checklist(self.items())
         lst.tick_all()
@@ -381,7 +436,7 @@ class Checklist(unittest.TestCase):
 
 
 class CommandLine(Fixture):
-    def run_tui(self, keys, wait_for):
+    def run_tui(self, keys, wait_for, timeout=20):
         pid, fd = pty.fork()
         if pid == 0:
             os.environ.clear()
@@ -406,7 +461,7 @@ class CommandLine(Fixture):
 
         try:
             for key, text in zip(keys, wait_for):
-                self.assertTrue(until(text), f"never showed {text!r}: {seen[-600:]!r}")
+                self.assertTrue(until(text, timeout), f"never showed {text!r}: {seen[-600:]!r}")
                 os.write(fd, key)
             # Keep reading: a full pseudo-terminal would stop the program mid-exit.
             end = time.time() + 20
@@ -437,6 +492,40 @@ class CommandLine(Fixture):
         self.assertTrue(os.path.exists(kept))
         self.assertIn(b"enter remove 1", screen)
         self.assertIn(b"closed 1 Space", screen)
+
+    def test_the_checklist_opens_on_the_kept_list_and_checks_again_behind_it(self):
+        path, branch, head = self.worktree("done", commits=1)
+        self.pr(7, branch, head)
+        stale = {"path": "/gone/old-task", "name": "old-task", "repo": "app", "group": wc.FINISHED, "reasons": [],
+                 "spaces": [], "conversations": [], "size_kb": 4}
+        wc.write_cache(self.env, [stale], time.time() - 300)
+        self.state["slow"] = 3
+        self.save()
+        started = time.time()
+        code, screen = self.run_tui([b"q"], ["old-task"], timeout=2.5)
+        self.assertEqual(code, 0)
+        self.assertLess(time.time() - started, 2.5, "no wait for the scan")
+        self.assertIn(b"checking again", screen)
+
+    def test_the_kept_list_gives_way_to_the_new_check(self):
+        path, branch, head = self.worktree("done", commits=1)
+        self.pr(7, branch, head)
+        stale = {"path": "/gone/old-task", "name": "old-task", "repo": "app", "group": wc.FINISHED, "reasons": [],
+                 "spaces": [], "conversations": [], "size_kb": 4}
+        wc.write_cache(self.env, [stale], time.time() - 300)
+        code, screen = self.run_tui([b"q"], ["just now"])
+        self.assertEqual(code, 0)
+        self.assertEqual([i["path"] for i in wc.read_cache(self.env)["items"]], [path])
+
+    def test_refresh_in_the_background_checks_only_when_the_list_is_old(self):
+        self.worktree("done")
+        args = [str(SOURCE), "--refresh", "--if-older", "600"]
+        out = subprocess.run(args, env=self.env, capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+        self.assertEqual(len(wc.read_cache(self.env)["items"]), 1)
+        out = subprocess.run(args, env=self.env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(len([c for c in self.calls("herdr-app") if c[1:] == ["ls"]]), 1, "the second run kept the list")
 
     def test_q_closes_the_checklist_without_changing_anything(self):
         path, branch, head = self.worktree("done", commits=1)

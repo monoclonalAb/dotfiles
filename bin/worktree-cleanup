@@ -24,16 +24,22 @@ conversation reopens with `pi --session <file>`. Both are logged, one JSON line
 per worktree, in ~/.local/state/worktree-cleanup/removed.jsonl. Each worktree is
 checked again just before it goes, and skipped if anything changed.
 
-C-a C-x in the Herdr app (herdr-app/mods/popups) runs this in a popup.
+C-a C-x in the Herdr app (herdr-app/mods/popups) runs this in a popup. The
+checklist opens on the list kept from the last check
+(~/.cache/worktree-cleanup/list.json) and checks again behind it; the popups
+mod keeps that list at most about ten minutes old with --refresh.
 
-  worktree-cleanup           the checklist (in a terminal)
-  worktree-cleanup --list    what it would do, changing nothing
-  worktree-cleanup --json    the same as JSON
+  worktree-cleanup                          the checklist (in a terminal)
+  worktree-cleanup --list                   check, then print the groups; removes nothing
+  worktree-cleanup --json                   the same as JSON
+  worktree-cleanup --refresh [--if-older S] check and keep the list, unless it is younger than S seconds
 """
 
 import argparse
 import calendar
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -582,6 +588,92 @@ def folder_size(path, env):
         return None
 
 
+# --- The kept list --------------------------------------------------------------
+# The last scan, so the checklist opens on it at once and checks again behind
+# it. The popups mod runs `--refresh --if-older 600` every minute while the
+# Herdr window shows, so the list is at most about ten minutes old. One scan at
+# a time: a second one waits for the first and takes its list.
+
+CACHE = ".cache/worktree-cleanup"
+CACHE_VERSION = 1
+
+
+def cache_file(env, name):
+    return Path(env.get("HOME", str(Path.home())), CACHE, name)
+
+
+def read_cache(env):
+    """{"at": seconds, "items": [...]} from the last scan, or None."""
+    try:
+        kept = json.loads(cache_file(env, "list.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(kept, dict) or kept.get("version") != CACHE_VERSION or not isinstance(kept.get("at"), (int, float)):
+        return None
+    items = kept.get("items")
+    fine = isinstance(items, list) and all(
+        isinstance(i, dict) and isinstance(i.get("path"), str) and i.get("group") in (FINISHED, ASK, KEEP)
+        and isinstance(i.get("reasons"), list) and isinstance(i.get("spaces"), list) and isinstance(i.get("conversations"), list)
+        for i in items)
+    return kept if fine else None
+
+
+def write_cache(env, items, at):
+    path = cache_file(env, "list.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".list.{os.getpid()}.{threading.get_ident()}.tmp")
+    part.write_text(json.dumps({"version": CACHE_VERSION, "at": at, "items": items}))
+    os.replace(part, path)
+
+
+@contextmanager
+def scan_lock(env):
+    path = cache_file(env, "scan.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def refresh(env, max_age=None, progress=None, now=None):
+    """(items, at): the kept list when it is younger than max_age seconds,
+    else a new scan, kept for next time. If another scan is running, waits for
+    it and takes its list instead of scanning again."""
+    asked = time.time()
+    kept = read_cache(env)
+    if kept and max_age is not None and asked - kept["at"] < max_age:
+        return kept["items"], kept["at"]
+    with scan_lock(env):
+        kept = read_cache(env)
+        if kept and (kept["at"] >= asked or (max_age is not None and time.time() - kept["at"] < max_age)):
+            return kept["items"], kept["at"]
+        _, items = scan(env, progress, now)
+        at = time.time()
+        write_cache(env, items, at)
+        return items, at
+
+
+def forget(env, paths):
+    """Drop removed worktrees from the kept list (call with scan_lock held)."""
+    kept = read_cache(env)
+    if kept and paths:
+        write_cache(env, [i for i in kept["items"] if i["path"] not in paths], kept["at"])
+
+
+def age(seconds):
+    seconds = max(0, seconds)
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    return f"{int(seconds // 86400)} d ago"
+
+
 # --- Removing -----------------------------------------------------------------
 
 def remove(world, item, now=None, settle=10.0):
@@ -645,9 +737,20 @@ class Checklist:
 
     def __init__(self, items):
         self.items = items
+        self.choices = {}  # path -> ticked, for the rows you ticked or unticked
         self.ticked = {i["path"] for i in items if i["group"] == FINISHED}
         self.cursor = 0
         self.message = ""
+
+    def update(self, items):
+        """A newer scan: keeps the highlighted row and what you ticked or
+        unticked; a row that became Kept loses its tick."""
+        here = self.current()["path"] if self.current() else None
+        self.items = items
+        self.ticked = {i["path"] for i in items
+                       if i["group"] != KEEP and self.choices.get(i["path"], i["group"] == FINISHED)}
+        paths = [i["path"] for i in items]
+        self.cursor = paths.index(here) if here in paths else min(self.cursor, max(0, len(items) - 1))
 
     def rows(self):
         """[('head', group, title, count) | ('item', index)] in display order."""
@@ -675,12 +778,14 @@ class Checklist:
             self.message = "Kept: " + "; ".join(item["reasons"])
             return
         self.ticked ^= {item["path"]}
+        self.choices[item["path"]] = item["path"] in self.ticked
         self.message = ""
 
     def tick_all(self):
         """Tick every Finished row, or untick everything if they all are."""
         finished = {i["path"] for i in self.items if i["group"] == FINISHED}
         self.ticked = set() if finished and finished <= self.ticked else finished
+        self.choices = {i["path"]: i["path"] in self.ticked for i in self.items if i["group"] != KEEP}
 
     def chosen(self):
         return [i for i in self.items if i["path"] in self.ticked]
@@ -728,15 +833,20 @@ def tui(env):
     import locale
     locale.setlocale(locale.LC_ALL, "")
     os.environ.setdefault("ESCDELAY", "25")
-    state = {"done": 0, "total": 0, "result": None, "error": None}
+    # Opens on the kept list at once and checks again behind it, unless that
+    # list is under a minute old; only a first run, with nothing kept, waits.
+    kept = read_cache(env)
+    state = {"env": env, "done": 0, "total": 0, "kept": kept, "fresh": None, "checking": True, "error": None}
 
     def work():
         try:
-            state["result"] = scan(env, lambda d, t: state.update(done=d, total=t))
+            state["fresh"] = refresh(env, max_age=60, progress=lambda d, t: state.update(done=d, total=t))
         except CleanupError as error:
             state["error"] = str(error)
         except Exception as error:  # shown, not a traceback in a popup
             state["error"] = f"{type(error).__name__}: {error}"
+        finally:
+            state["checking"] = False
 
     threading.Thread(target=work, daemon=True).start()
     return curses.wrapper(lambda screen: Screen(screen, state).loop())
@@ -755,9 +865,13 @@ class Screen:
                 curses.init_pair(n, colour, -1)
             self.colours = {FINISHED: curses.color_pair(1), ASK: curses.color_pair(2), "error": curses.color_pair(3), "accent": curses.color_pair(4)}
         self.list = None
+        self.at = None
         self.top = 0
         self.phase = "scan"
         self.log = []
+        kept = state["kept"]
+        if kept:
+            self.list, self.at, self.phase = Checklist(kept["items"]), kept["at"], "list"
 
     def colour(self, name):
         return self.colours.get(name, 0)
@@ -825,28 +939,46 @@ class Screen:
         return None
 
     def remove_chosen(self):
-        world, _ = self.state["result"]
+        env = self.state["env"]
         chosen = self.list.chosen()
-        for n, item in enumerate(chosen, 1):
-            self.log.append(("…", item, "removing"))
-            self.draw(f"Removing {n} of {len(chosen)}…")
+        if self.state["checking"]:
+            self.draw("Waiting for the check in progress…")
+        # Holding the scan lock: a check that finishes now would list removed
+        # worktrees again, so it waits and looks afterwards.
+        with scan_lock(env):
             try:
-                ok, message = remove(world, item)
+                world = World(env)
             except CleanupError as error:
-                ok, message = False, str(error)
-            self.log[-1] = ("✓" if ok else "–", item, message)
+                self.log = [("–", item, str(error)) for item in chosen]
+                return self.draw()
+            gone = set()
+            for n, item in enumerate(chosen, 1):
+                self.log.append(("…", item, "removing"))
+                self.draw(f"Removing {n} of {len(chosen)}…")
+                try:
+                    ok, message = remove(world, item)
+                except CleanupError as error:
+                    ok, message = False, str(error)
+                if ok:
+                    gone.add(item["path"])
+                self.log[-1] = ("✓" if ok else "–", item, message)
+            forget(env, gone)
         self.draw()
 
     def draw(self, status=None):
         s, c = self.s, self.c
         s.erase()
         h, w = s.getmaxyx()
-        if self.phase == "scan":
-            if self.state["error"]:
-                self.phase = "error"
-            elif self.state["result"]:
-                self.list = Checklist(self.state["result"][1])
-                self.phase = "list"
+        fresh = self.state["fresh"]
+        if fresh and self.phase in ("scan", "list"):
+            self.state["fresh"] = None
+            if self.list is None:
+                self.list = Checklist(fresh[0])
+            else:
+                self.list.update(fresh[0])
+            self.at, self.phase = fresh[1], "list"
+        if self.phase == "scan" and self.state["error"]:
+            self.phase = "error"
         if self.phase == "scan":
             done, total = self.state["done"], self.state["total"]
             self.put(1, 2, "Checking worktrees" + (f"… {done} of {total}" if total else "…"), c.A_BOLD)
@@ -866,6 +998,12 @@ class Screen:
     def draw_list(self):
         c, lst = self.c, self.list
         h, w = self.s.getmaxyx()
+        if self.state["checking"]:
+            self.put(0, 2, f"Checked {age(time.time() - self.at)} · checking again…", c.A_DIM)
+        elif self.state["error"]:
+            self.put(0, 2, clip(f"Checked {age(time.time() - self.at)}; could not check again: {self.state['error']}", w - 4), self.colour("error"))
+        else:
+            self.put(0, 2, f"Checked {age(time.time() - self.at)}", c.A_DIM)
         if not lst.items:
             self.put(1, 2, "No worktrees to look at.", c.A_BOLD)
             self.put(h - 1, 2, "q close", c.A_DIM)
@@ -988,12 +1126,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Find finished Git worktrees and remove the ones you tick.")
     parser.add_argument("--list", action="store_true", help="print what it would do and change nothing")
     parser.add_argument("--json", action="store_true", help="print every worktree as JSON and change nothing")
+    parser.add_argument("--refresh", action="store_true", help="check again and keep the list for the checklist; print nothing")
+    parser.add_argument("--if-older", type=float, metavar="SECONDS", help="with --refresh: only if the kept list is older")
     args = parser.parse_args(argv)
     env = dict(os.environ)
     env["PATH"] = search_path(env) + ":" + env.get("PATH", "")
+    if args.refresh:
+        # In the background (the popups mod): yield to what you are doing.
+        os.nice(10)
+        try:
+            refresh(env, max_age=args.if_older)
+        except CleanupError as error:
+            print(f"worktree-cleanup: {error}", file=sys.stderr)
+            return 1
+        return 0
     if args.json or args.list or not sys.stdout.isatty():
         try:
-            _, items = scan(env)
+            items, _ = refresh(env)
         except CleanupError as error:
             print(f"worktree-cleanup: {error}", file=sys.stderr)
             return 1

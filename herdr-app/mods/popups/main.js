@@ -9,7 +9,8 @@
 //   popups.pr-review      asks for a pull request's link, then starts its /rho audit
 //                         in a Space of its own (bin/review)
 //   popups.cleanup        finished worktrees to tick and remove, closing their
-//                         Spaces (bin/worktree-cleanup)
+//                         Spaces (bin/worktree-cleanup); this copy also keeps
+//                         that list fresh in the background (warmCleanup)
 //
 // Each popup is an hc terminal without Herdr's space/tab labels (so it shows in
 // no tab), drawn in a dialog under a small bar of this mod (props { bar }).
@@ -18,7 +19,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { focused, agents, terminals, spaces, exec, readTextFile, run, hc, home, notify, openOverlay, closeOverlay, nextCommand, props, theme } from "herdr";
+import { focused, agents, terminals, spaces, exec, readTextFile, run, hc, home, notify, openOverlay, closeOverlay, nextCommand, props, theme, checking, window } from "herdr";
 
 const BAR = 28;
 // Herdr's dialog frame: radius 8 with a 1 px border, so the bar's fill rounds to 7
@@ -27,6 +28,11 @@ const BAR = 28;
 const FRAME_INNER_RADIUS = 7;
 // Hotkey and GUI programs inherit no login shell: the same PATH the TUI's popups had.
 const PATH = (from = home()) => `${from}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+
+// The worktree clean-up opens on the list its last check kept. Every minute
+// while the window shows, `--refresh --if-older` checks again once that list is
+// 10 minutes old (at low priority) and returns at once otherwise.
+export const CLEANUP_LOOK = 60 * 1000, CLEANUP_MAX_AGE = 600, CLEANUP_TIMEOUT = 180 * 1000;
 
 // Pi Tasks on another computer: the launcher there must hand the Space back (0.3+).
 const HANDOFF_VERSION = [0, 3];
@@ -71,6 +77,19 @@ export default class Popups extends View {
         catch (e) { notify({ title: "Popup failed", body: String(e?.message ?? e), level: "error" }); }
         cx.notify();
       }
+    });
+    if (checking()) return;
+    cx.timer.every(CLEANUP_LOOK, (cx) => this.warmCleanup(cx));
+  }
+
+  warmCleanup(cx) {
+    if (this.warming || window()?.visible === false) return;
+    this.warming = true;
+    cx.spawn(async () => {
+      try {
+        await exec(`${home()}/.local/bin/worktree-cleanup`, ["--refresh", "--if-older", String(CLEANUP_MAX_AGE)], { timeout: CLEANUP_TIMEOUT });
+      } catch { /* no script yet, or a failed check: C-a C-x checks again itself */ }
+      finally { this.warming = false; }
     });
   }
 
