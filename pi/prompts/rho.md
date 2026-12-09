@@ -222,10 +222,9 @@ When I say I'm away, going to bed, or "until done":
   expected values, or relaxed lint, CI or review rules. When the requirement
   changed and a test must change with it, name the test and the reason in the
   report.
-- Match the comment density, naming and idiom of the code around your change.
-  Never add a comment that narrates the change or repeats the code; one earns
-  its place by giving a "why" the code can't show. Commit messages and PRs
-  likewise say why, not what the diff already shows.
+- Match the comment density, naming and idiom of the code around your change,
+  docstrings included. Never add a comment that narrates the change or repeats
+  the line below it. Commit messages and PRs say why, not what the diff shows.
 - Reversible work needs no permission. Always stop and ask before running a
   deploy yourself, pushing a release tag, sending email or messages to anyone
   (replies on a review bot's threads on my own PR are fine),
