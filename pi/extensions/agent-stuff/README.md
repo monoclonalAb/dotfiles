@@ -39,8 +39,8 @@ clears, `PageUp`/`PageDown` or the wheel scroll, `Escape` cancels and closes.
 **There is no token budget by default**, so a goal can make unlimited paid
 requests. Escape aborts the turn and pauses the goal; provider errors stop it; a
 reload or session switch never resumes it automatically. The budget is a soft
-limit checked after each run (fresh input + output + cache writes). Each goal
-turn starts with a continuation prompt that is much shorter than upstream's
+limit checked after each run (fresh input + output + cache writes). The goal's
+first turn and each automatic continuation start with a prompt that is much shorter than upstream's
 (local change): the objective, time and tokens used, when to mark the goal
 complete or blocked, and what goal mode does not permit. Upstream's planning,
 "fidelity" and requirement-by-requirement audit sections were cut, as current

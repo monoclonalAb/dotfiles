@@ -800,7 +800,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 		promptGuidelines: [
 			"Use create_goal only when the user explicitly asks to create a long-running goal; do not infer goals from ordinary tasks.",
 			"Use update_goal with status complete only when the active goal is actually achieved and no required work remains.",
-			"Use update_goal with status blocked only when the strict blocked audit is satisfied.",
+			"Use update_goal with status blocked only when progress needs a user decision, missing permission, credentials, or an external-state change.",
 		],
 		parameters: CreateGoalParams,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
