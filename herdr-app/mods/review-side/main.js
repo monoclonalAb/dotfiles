@@ -13,7 +13,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, setShared, shared, theme } from "herdr";
+import { setShared, shared, theme } from "herdr";
 
 // The sidebar's greys one step toward the text colour, so small text reads
 // on the frosted glass (spaces-tree's `ink`, copied: a mod cannot import
@@ -163,14 +163,12 @@ export default class ReviewSide extends View {
       // Pinned at the foot, as the sidebar's Reviews are.
       .child(v_flex().flex_none().px(8).pt(8).pb(10).gap(3).border_t(1).border_color(t.border)
         .child(heading(t, "h-checks", "Checks", c.total || null, checkTone))
-        .child(row("review-side-checks").cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click(() => exec("open", [`${pr.url}/checks`]))
+        .child(row("review-side-checks")
           .child(running
             ? h_flex().w(12).flex_none().justify_center().child(svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900))
             : sym("●").text_color(checkTone))
           .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(t.foreground)
-            .child(!c.total ? "No checks" : running ? "Still running" : `${c.passed} of ${c.total} passed`))
-          .child(div().flex_none().text_size(10.5).text_color(t.dim).child("GitHub ↗")))
+            .child(c.total ? `${c.passed} of ${c.total} passed` : "No checks")))
         .child(heading(t, "h-reviewers", "Reviewers", reviewers.length || null, t.dim).mt(5))
         .when(!reviewers.length, (el) => el.child(div().px(10).text_size(11).text_color(t.dim).child("No reviewers")))
         .children(reviewers.slice(0, REVIEWERS_SHOWN).map((r, i) => {

@@ -229,12 +229,7 @@ export default class ReviewPage extends View {
       .child(svg(this.icons ? prIcon(pr.draft) : "mods/workspace-chrome/git-branch.svg").size(14).flex_none().text_color(tone))
       .child(div().flex_none().max_w(620).truncate().font_medium().text_color(t.foreground).child(pr.title))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${pr.repo} #${pr.number}`))
-      .child(div().flex_none().font_medium().text_color(tone).child(label))
-      .child(div().id("review-head-github").flex_none().px(5).py(1).rounded(4).text_color(t.dim).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Open on GitHub")
-        .on_click(() => exec("open", [pr.url]))
-        .child("↗"));
+      .child(div().flex_none().font_medium().text_color(tone).child(label));
   }
 
   // Who wants to merge what, its size and age, then its text.
