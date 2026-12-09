@@ -39,9 +39,14 @@ clears, `PageUp`/`PageDown` or the wheel scroll, `Escape` cancels and closes.
 **There is no token budget by default**, so a goal can make unlimited paid
 requests. Escape aborts the turn and pauses the goal; provider errors stop it; a
 reload or session switch never resumes it automatically. The budget is a soft
-limit checked after each run (fresh input + output + cache writes). While active,
-the goal exposes `get_goal`, `create_goal` and `update_goal`, which the session's
-tool allowlist must permit.
+limit checked after each run (fresh input + output + cache writes). The goal's
+first turn and each automatic continuation start with a prompt that is much
+shorter than upstream's (local change): the objective, time and tokens used,
+when to mark the goal complete or blocked, and what goal mode does not permit.
+Upstream's planning, "fidelity" and requirement-by-requirement audit sections
+were cut, as current models check their own work. While active, the goal exposes
+`get_goal`, `create_goal` and `update_goal`, which the session's tool allowlist
+must permit.
 
 `/btw` and its summaries are extra provider requests outside the session totals
 (60–90 s deadlines), using the parent's provider and auth.
