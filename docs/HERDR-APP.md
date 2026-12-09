@@ -699,7 +699,8 @@ back when you return to it:
    conversation is back in about a second. If `t7` already had focus (you left
    Herdr with it selected), the click itself does it: switching back to the app
    sends no focus. Any key also brings it back; the key or click that wakes it
-   never reaches Pi.
+   never reaches Pi. A note typed by `hc send` (a fan-out worker ringing its
+   coordinator) wakes it too, and reaches Pi as its first message.
 
 It never quits with a draft in the editor or an open dialog, while the agent
 works, while a `!` command or a Ctrl+G editor runs, while an `/artifact-review`

@@ -323,8 +323,10 @@ without the interactive interface.
   the cheap silent workers of the swarm pattern, and adds Ryan Vogel's split
   (main conversation versus orchestrator): workers ring the coordinator only
   on needs-you, ready, merged or blocked, and the coordinator brings the owner
-  only what needs them. Status lives in files, because `bin/pi` drops the key
-  that wakes a parked conversation, so a note sent to one is lost.
+  only what needs them. Status lives in files, because `bin/pi` dropped the
+  key that woke a parked conversation, so a note sent to one was lost. Since
+  2026-12-09 the wrapper passes such a note to the reopened Pi, and the
+  "ring once more" rules are gone; the files stay the record.
 - **Merge rule = own GitHub repositories under `~/Desktop/projects/personal/`**
   (owner chose the personal folder). The script also requires the GitHub owner
   to be the owner's account, because that folder also holds an organisation's

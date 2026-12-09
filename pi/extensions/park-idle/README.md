@@ -20,7 +20,9 @@ reopens the same conversation in about a second.
    conversation.
 4. 15:00: you click the pane. The focus, the click (also on a pane that already
    had focus), or any key reopens
-   `pi --session <file>` with the run's trust and display flags.
+   `pi --session <file>` with the run's trust and display flags. A note that
+   `hc send` types (`<hc from="t7">…</hc>`, then Enter) wakes it too, and the
+   wrapper passes the note to the reopened Pi as its first message.
 
 It does not park while something would be lost, and tries again two hours later:
 

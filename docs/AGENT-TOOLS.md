@@ -235,8 +235,9 @@ worker keeps a status file under `~/.local/share/rho/fanout/<run>/` (outside
 this repository) and rings the coordinator with `hc send` only when it needs
 you, is ready, merged or blocked. The coordinator relays what doesn't need you,
 writing to a worker's inbox file before ringing it, and answers "status" from
-those files, with what needs you first. The files are the record because a note
-sent to a parked conversation is lost (the key that wakes it is dropped).
+those files, with what needs you first. The files are the record; a note only
+rings the bell, and one sent to a parked conversation wakes it and arrives as
+its first message.
 
 `/rho` proves each change the way the project itself says to: its guide, its
 check command and its saved cases. When a project has no way to run what a task
