@@ -88,11 +88,13 @@ not redoing work. Quality comes from evidence, not confidence.
 8. **Report** in plain words: the goal, what changed, the evidence, the PR link,
    and anything waiting on me, each as one question with the options and your
    pick. If code changed, add one tab-separated line to
-   `~/.local/share/rho/ledger.tsv` (create it): date, repo, PR or branch, how it
-   was proved (`project` for the project's own command, `by-hand`, `tests-only`
-   or `none`), the reviewer and the commit it read (or `blocked` or `none`), and
-   the number of review rounds. `none` is an honest entry; leaving the line out
-   is not.
+   `~/.local/share/rho/ledger.tsv` (create it): date, repo as `owner/name`,
+   the PR link (the branch if there is no PR), how it was proved (`project` for
+   the project's own command, `by-hand`, `tests-only` or `none`), the reviewer
+   and the commit it read (or `blocked` or `none`), the number of review
+   rounds, and this conversation's file (`$PI_SESSION_FILE`, or `none` if
+   unset), which `why <file>:<line>` follows back from a line of code. `none`
+   is an honest entry; leaving the line out is not.
 
 Before any step that takes more than a few minutes, say in one line what is
 running and roughly how long it takes, so I can decide whether to wait.
