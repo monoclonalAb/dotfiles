@@ -218,6 +218,22 @@ stop_idle_screen() {
     printf '\033[0m'
 }
 
+# `hc send` types a note as `<hc from="t7">…</hc>` and presses Enter about 0.2 s
+# later. Dropped like a key, the note would be lost and the Enter would reach an
+# empty editor, so read on, each chunk within a second of the last, through that
+# Enter, and keep the note for the reopened Pi to send. Anything that stops
+# before an Enter is dropped as before.
+read_note() {
+    stty min 0 time 10
+    while [ "$(tail -c 1 "$PI_PARK_FILE.key" | od -An -tx1 | tr -d ' \n')" != 0d ]; do
+        size=$(wc -c < "$PI_PARK_FILE.key")
+        dd bs=1024 count=1 2>/dev/null >> "$PI_PARK_FILE.key"
+        [ "$(wc -c < "$PI_PARK_FILE.key")" -gt "$size" ] || return 0
+    done
+    note=$(cat "$PI_PARK_FILE.key"; printf .)
+    note=${note%?.}
+}
+
 # Herdr keeps listing the terminal as an idle Pi. Focus, a click (on a pane that
 # is already focused, nothing else arrives) or any key wakes it (Ctrl+C too: the
 # terminal goes raw before the note shows); a focus-out alone does not, or
@@ -252,10 +268,14 @@ wait_for_return() {
     done
     stop_idle_screen
     exec 3<&- 4>&-
+    case "$input" in
+        3c68632066726f6d3d*) read_note ;;
+    esac
     rm -f "$PI_PARK_FILE.key"
     printf '\033[?1006l\033[?1000l\033[?1004l'
     # The rest of the click (its release, or press and release after a focus-in)
-    # must not reach Pi, where it could land on a link. A key ends the wait and is lost.
+    # must not reach Pi, where it could land on a link. A key ends the wait and is
+    # lost; a note goes to Pi as its first message.
     if only_mouse_or_focus "$input"; then
         stty min 0 time 3
         while :; do
@@ -284,7 +304,9 @@ while :; do
         exit "$status"
     fi
     session=$(cat "$PI_PARK_FILE")
+    note=
     [ -e "$PI_PARK_FILE.now" ] || wait_for_return
     eval "set -- $replay"
     set -- "$@" --session "$session"
+    [ -z "$note" ] || set -- "$@" -- "$note"
 done
