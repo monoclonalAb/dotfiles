@@ -232,6 +232,7 @@ function footerFixture(
   statuses = new Map<string, string>(),
   cwd = join(process.env.HOME!, "dotfiles"),
   model = claude,
+  branch = "main",
 ) {
   const sessionView = {
     state: { model, thinkingLevel: "high" },
@@ -250,7 +251,7 @@ function footerFixture(
     modelRuntime: { isUsingSubscription: () => true },
   };
   const footerData = {
-    getGitBranch: () => "main",
+    getGitBranch: () => branch,
     getExtensionStatuses: () => statuses,
     getAvailableProviderCount: () => 2,
     onBranchChange: () => () => {},
@@ -385,6 +386,41 @@ test("on a narrow terminal row 2 compacts progressively before splitting, and ne
   const quiet = plainLines(footerFixture(Footer).render(146));
   expect(quiet).toHaveLength(2);
   expect(quiet[1]).toMatch(/^ +↑1\.2k .*\(auto\)$/);
+});
+
+test("a long folder shortens only as far as it must to keep the model beside it", () => {
+  codingAgent.initTheme("dark", false);
+  const Footer = footerClass();
+  installFooterLayout(Footer, () => ansiTheme);
+  // A Herdr worktree: its folder is the branch name, slashes as dashes.
+  const worktree = ".herdr/worktrees/raywhite-crm-migration/task-audit-contact-merging-across-property-addresses";
+  const branch = "task/audit-contact-merging-across-property-addresses";
+  const footer = footerFixture(Footer, undefined, join(process.env.HOME!, worktree), claude, branch);
+  const full = `~/${worktree} (${branch})`;
+  const model = "claude-opus-4-5 • high";
+
+  // One column short of the full line: only the leftmost parent folder shortens.
+  const tight = full.length + 2 + model.length - 1;
+  expect(plainLines(footer.render(tight))[0]).toBe(
+    `~/.h/worktrees/raywhite-crm-migration/task-audit-contact-merging-across-property-addresses (${branch})`
+      + " ".repeat(5) + model,
+  );
+  // 80 columns: every parent shortens, then the last folder and the branch lose their middles.
+  const at80 = plainLines(footer.render(80));
+  expect(at80).toHaveLength(2);
+  expect(at80[0]).toMatch(/^~\/\.h\/w\/r\/task-audit\S*…\S*addresses \(task\/audit\S*…\S*addresses\) +claude-opus-4-5 • high$/);
+  // Too narrow for the model beside it: it moves down, and the folder is shortened, not cut off.
+  const at40 = plainLines(footer.render(40));
+  expect(at40.slice(0, 2)).toEqual([
+    expect.stringMatching(/^~\/\.h\/w\/r\/task-\S*…\S*sses \(task\S*…\S*sses\)$/),
+    expect.stringMatching(/^ +claude-opus-4-5 • high$/),
+  ]);
+  for (const width of [8, 20, 40, 80, tight, 200]) {
+    expect(footer.render(width).every((line: string) => visibleWidth(line) <= width)).toBe(true);
+  }
+  // Colours stay on the shortened folder and branch.
+  expect(footer.render(80)[0]).toContain(colourStart("syntaxVariable") + "~/.h/w/r/task-audit");
+  expect(footer.render(80)[0]).toContain(colourStart("success") + "task/audit");
 });
 
 test("the layout wraps Pi's footer once, takes a reloaded version, and can be removed", () => {
