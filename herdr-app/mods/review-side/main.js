@@ -1,15 +1,16 @@
 // Review mode's right column: "Your review", a checklist of the review's
 // steps with one button for the next thing to do, and the open pull
-// request's checks, reviewers and labels at its foot. The tour (plan step 4)
-// and submitting (step 10) fill in steps 3 and 4 later; the chat (step 7)
-// becomes a tab of the middle column.
+// request's checks, reviewers and labels at its foot. Submitting (plan step
+// 10) fills in step 4 later; the chat (step 7) becomes a tab of the middle
+// column.
 // Review mode is the `review` layout (C-a p from `eric`, C-a p again goes
 // back); docs/plans/active/2026-11-25-review-mode.md builds it step by step,
 // and the Paper file "Review" (frames "E · Herdr look") is its design.
 // It looks like the eric layout's sidebar (spaces-tree): a frosted chrome
 // card (review.json draws it) with the sidebar's headings, marks and rows.
 // review-nav shares the open pull request ("review-mode.open"), its snapshot,
-// the file shown, the Viewed files and the tab ("review-mode.tab").
+// the file shown, the Viewed files, the tab ("review-mode.tab"), the tour
+// ("review-mode.tour") and the part of it shown ("review-mode.part").
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -31,7 +32,7 @@ const MARK_FONT = "Hiragino Sans";
 const sym = (ch) => div().w(12).flex_none().text_size(11).font_family(MARK_FONT).child(ch);
 
 const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
-const TAB = "review-mode.tab";
+const TAB = "review-mode.tab", TOUR = "review-mode.tour", PART = "review-mode.part";
 // The pull request whose description you left for another tab ({ pr,
 // snapshot }, snapshot null if it wasn't in yet), so step 1 stays done when
 // you come back to it.
@@ -57,27 +58,39 @@ export function nextUnviewed(files, viewed, current) {
 // how many are done, and the button's action. The description counts as read
 // once you have moved on from it (`read`) or ticked a file; `files` is null
 // until the snapshot is in, `failed` its error, `total` the changed files
-// past the listed ones.
-export function reviewSteps({ tab, files, viewed, read = false, total = null, failed = null }) {
+// past the listed ones. `tour` is the snapshot's tour (null until asked
+// for) and `part` the part shown with the parts seen ({ index, seen }).
+export function reviewSteps({ tab, files, viewed, read = false, total = null, failed = null, tour = null, part = null }) {
   const seen = new Set(viewed ?? []);
   const n = Math.max(total ?? 0, files?.length ?? 0);
   const k = (files ?? []).filter((f) => seen.has(f.path)).length;
   const described = read || (tab ?? "description") !== "description" || k > 0;
   const allRead = !!files && k === n;
   const next = files ? nextUnviewed(files, [...seen], null) : null;
+  const parts = tour?.status === "ready" ? tour.parts.length : 0;
+  const at = part?.index ?? 0;
+  const toured = (part?.seen ?? []).filter((i) => i < parts).length;
+  const walked = parts > 0 && toured === parts;
+  const guide = tab === "guide";
   const steps = [
     { title: "Read the description", sub: described ? "Done" : "What the pull request says it does", state: described ? "done" : "now" },
     {
       title: "Read the files",
       sub: failed ? `Snapshot failed: ${failed} · ↵ on the pull request tries again` : !files ? "Taking a snapshot…" : allRead || !next ? `${k} of ${n} viewed` : `${k} of ${n} viewed · next: ${base(next)}`,
-      state: allRead ? "done" : described ? "now" : "todo",
+      state: allRead ? "done" : described && !guide ? "now" : "todo",
     },
-    { title: "Walk the tour", sub: "Not available yet", state: "todo" },
+    {
+      title: "Walk the tour",
+      sub: !tour ? "After the snapshot" : tour.status === "loading" ? "Writing the tour…"
+        : tour.status === "ready" ? `${toured} of ${parts} parts seen${guide && at + 1 < parts ? ` · next: part ${at + 2}` : ""}`
+          : tour.status === "fallback" ? `No tour: ${tour.reason}` : `Tour failed: ${tour.error}`,
+      state: walked ? "done" : guide || (allRead && parts > 0) ? "now" : "todo",
+    },
     { title: "Submit your review", sub: "Not available yet", state: "todo" },
   ];
-  const action = !files || allRead || !next ? null
-    : tab === "files" ? { label: "Next file", key: null, go: "next" }
-      : { label: "Start with the files", key: "↵", go: "files" };
+  const action = guide ? (parts && at + 1 < parts ? { label: "Next part", key: null, go: "next-part" } : null)
+    : files && !allRead && next ? (tab === "files" ? { label: "Next file", key: null, go: "next" } : { label: "Start with the files", key: "↵", go: "files" })
+      : allRead && parts && !walked ? { label: "Walk the tour", key: null, go: "guide" } : null;
   return { steps, done: steps.filter((s) => s.state === "done").length, action };
 }
 
@@ -94,7 +107,11 @@ export function shownSteps() {
   const read = !!pr && r?.pr === pr.url && (r.snapshot === null || (ready && r.snapshot === snap.snapshot));
   if (pr && !read && tab !== "description") setShared(READ, { pr: pr.url, snapshot: ready ? snap.snapshot : null });
   const failed = pr && snap?.pr === pr.url && snap.status === "error" ? snap.error : null;
-  return { pr, snap, ready, viewed, tab, ...reviewSteps({ tab, files: ready ? snap.files : null, viewed, read, total: ready ? snap.changed_files : null, failed }) };
+  const kept = shared(TOUR);
+  const tour = ready && kept?.pr === pr.url && kept.snapshot === snap.snapshot ? kept : null;
+  const p = shared(PART);
+  const part = tour && p?.pr === tour.pr && p.snapshot === tour.snapshot ? p : null;
+  return { pr, snap, ready, viewed, tab, tour, part, ...reviewSteps({ tab, files: ready ? snap.files : null, viewed, read, total: ready ? snap.changed_files : null, failed, tour, part }) };
 }
 
 const REVIEW = { REQUESTED: "requested", APPROVED: "approved", CHANGES_REQUESTED: "changes requested", COMMENTED: "commented", DISMISSED: "dismissed", PENDING: "pending" };
@@ -115,7 +132,7 @@ export default class ReviewSide extends View {
       return side.child(top(t, "Your review", null))
         .child(div().px(16).text_size(12).text_color(t.muted).child("Open a pull request to start."));
     }
-    const { snap, viewed, steps, done, action } = shownSteps();
+    const { snap, viewed, tour, part, steps, done, action } = shownSteps();
     const onAccent = t.accent_foreground ?? t.background;
 
     // A step as the sidebar draws a conversation: its mark (✓ done, ● now,
@@ -132,8 +149,12 @@ export default class ReviewSide extends View {
       .child(div().pl(19).text_size(10.5).text_color(t.dim).child(s.sub));
 
     const go = (cx) => {
-      if (action.go === "files") setShared(TAB, "files");
-      else {
+      if (action.go === "files" || action.go === "guide") setShared(TAB, action.go);
+      else if (action.go === "next-part") {
+        const index = (part?.index ?? 0) + 1;
+        const seen = part?.seen ?? [];
+        setShared(PART, { pr: tour.pr, snapshot: tour.snapshot, index, seen: seen.includes(index) ? seen : [...seen, index] });
+      } else {
         const path = nextUnviewed(snap.files, viewed, shared(FILE)?.path);
         if (path) setShared(FILE, { pr: pr.url, snapshot: snap.snapshot, path });
       }

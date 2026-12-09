@@ -58,11 +58,19 @@ export const OPEN = "review-mode.open";
 // "error", ...review-analyse snapshot }), the file its diff shows ({ pr,
 // snapshot, path }) and its Viewed files ({ snapshot, paths }).
 export const SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
-// The open pull request's tab ("description", "files" or "checks"; the Files
-// tab turns this column into its files), and a Viewed click in the middle
-// column ({ pr, snapshot, path, nonce }), which only this mod saves.
+// The open pull request's tab ("description", "files", "guide" or "checks";
+// Files and Guide turn this column into the files or the tour's parts), and
+// a Viewed click in the middle column ({ pr, snapshot, path, nonce }), which
+// only this mod saves.
 export const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
+// The snapshot's tour ({ pr, snapshot, status: "loading" | "ready" |
+// "fallback" | "error", ...review-analyse tour }) and the part of it shown
+// ({ pr, snapshot, index, seen }).
+export const TOUR = "review-mode.tour", PART = "review-mode.part";
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
+// The agent has 5 minutes; review-analyse also reads the diff, or waits for
+// a tour of the same snapshot already being written.
+const TOUR_TIMEOUT = 480000;
 export const PAGE = 100; // GitHub's most search results per page
 export const CAP = 1000; // GitHub's search returns no more than this
 // Pull requests per details query, and queries at once. GitHub's time grows
@@ -247,6 +255,24 @@ export function navKey(e) {
   return { j: 1, down: 1, k: -1, up: -1, enter: "open", escape: "back", v: "viewed" }[e?.key] ?? null;
 }
 
+// The open pull request's tour, if it is of the snapshot shown.
+export function tourOf(pr, snap) {
+  const tour = shared(TOUR);
+  return pr && snap?.status === "ready" && snap.pr === pr.url && tour?.pr === pr.url && tour.snapshot === snap.snapshot ? tour : null;
+}
+
+// The part of a ready tour shown ({ index, seen }), the first until one is
+// picked; showPart moves to another, counting it as seen.
+export function partOf(tour) {
+  const p = shared(PART);
+  return p?.pr === tour.pr && p.snapshot === tour.snapshot && p.index < tour.parts.length ? p : { index: 0, seen: [] };
+}
+
+export function showPart(tour, index) {
+  const seen = partOf(tour).seen;
+  setShared(PART, { pr: tour.pr, snapshot: tour.snapshot, index, seen: seen.includes(index) ? seen : [...seen, index] });
+}
+
 // The pull request's state file (docs/HERDR-APP.md, "State of a pull
 // request's review"): one per pull request, kept per snapshot, under 1 MiB.
 export const MAX_STATE = 1 << 20;
@@ -365,6 +391,7 @@ export default class ReviewNav extends View {
     this.handle.focus();
     this.scroll = ScrollHandle.new();
     this.fileScroll = ScrollHandle.new();
+    this.partScroll = ScrollHandle.new();
     if (checking()) return;
     // A snapshot still loading when a layout switch restarted this mod has
     // nobody left to finish it: take it again.
@@ -372,6 +399,9 @@ export default class ReviewNav extends View {
     if (open && snap?.pr === open.url && snap.status === "loading") this.snapshot(open, cx);
     // Or stopped between the snapshot and reading its Viewed ticks.
     else if (open && snap?.pr === open.url && snap.status === "ready" && !(shared(VIEWED)?.snapshot === snap.snapshot && shared(VIEWED)?.pr === open.url)) this.readViewed(open.url, snap.snapshot, cx);
+    // A tour still being written, or never asked for, is asked for again:
+    // review-analyse waits for the one already running.
+    if (open && snap?.pr === open.url && snap.status === "ready" && [undefined, "loading"].includes(tourOf(open, snap)?.status)) this.tour(open.url, snap.snapshot, cx);
     cx.spawn(async (cx) => {
       const kept = keptList(await readTextFile(keptPath()).catch(() => null));
       if (!kept || this.list) return; // a fresh list came first
@@ -479,6 +509,8 @@ export default class ReviewNav extends View {
     setShared(TAB, "description");
     setShared(FILE, null);
     setShared(VIEWED, null);
+    setShared(TOUR, null);
+    setShared(PART, null);
     this.snapshot(pr, cx);
   }
 
@@ -502,7 +534,26 @@ export default class ReviewNav extends View {
         const kept = file?.pr === pr.url && next.files.some((f) => f.path === file.path);
         if (next.files.length) setShared(FILE, { pr: pr.url, snapshot: next.snapshot, path: kept ? file.path : next.files[0].path });
         this.readViewed(pr.url, next.snapshot, cx);
+        this.tour(pr.url, next.snapshot, cx);
       }
+      cx.notify();
+    });
+  }
+
+  // Asks an agent for the snapshot's overview and tour (TOUR); review-analyse
+  // keeps a written tour, so asking again for the same snapshot is free.
+  tour(url, snapshot, cx) {
+    const request = `${Date.now()}-${Math.random()}`;
+    setShared(TOUR, { pr: url, snapshot, status: "loading", request });
+    cx.spawn(async (cx) => {
+      let next;
+      try {
+        next = answer(await analyse(["tour", url, snapshot], TOUR_TIMEOUT));
+      } catch (e) {
+        next = { pr: url, snapshot, status: "error", error: String(e?.message ?? e).split("\n")[0] };
+      }
+      if (shared(TOUR)?.request !== request) return; // opened again, or another pull request
+      setShared(TOUR, next);
       cx.notify();
     });
   }
@@ -521,6 +572,19 @@ export default class ReviewNav extends View {
 
   inFiles() {
     return shared(TAB) === "files" && !!shared(OPEN);
+  }
+
+  inGuide() {
+    return shared(TAB) === "guide" && !!shared(OPEN);
+  }
+
+  // Moves through the tour's parts.
+  movePart(step) {
+    const tour = tourOf(shared(OPEN), shared(SNAPSHOT));
+    if (tour?.status !== "ready") return;
+    const next = Math.min(tour.parts.length - 1, Math.max(0, partOf(tour).index + step));
+    showPart(tour, next);
+    this.partScroll.scroll_to_item(next);
   }
 
   snapshotFiles() {
@@ -575,6 +639,9 @@ export default class ReviewNav extends View {
       if (step === "back") setShared(TAB, "description");
       else if (step === "viewed") this.tick(shared(FILE)?.path, cx);
       else if (typeof step === "number") this.pick(step);
+    } else if (this.inGuide()) {
+      if (step === "back") setShared(TAB, "description");
+      else if (typeof step === "number") this.movePart(step);
     } else if (step === "open") {
       // Enter on the open pull request goes on to its files.
       const pr = this.prs().find((p) => p.url === this.selected);
@@ -600,7 +667,7 @@ export default class ReviewNav extends View {
     // layout's (review.json), chrome on chrome as the eric sidebar paints it.
     return v_flex().id("review-nav").size_full().min_h(0).bg(t.chrome).text_size(13).font_medium().track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
-      .children(this.inFiles() ? this.renderFiles(t) : this.renderList(t));
+      .children(this.inFiles() ? this.renderFiles(t) : this.inGuide() ? this.renderGuide(t) : this.renderList(t));
   }
 
   renderList(t) {
@@ -686,6 +753,47 @@ export default class ReviewNav extends View {
         ? [div().flex_none().px(18).py(2).text_size(11).text_color(t.working).child(`${snap.changed_files - files.length} more files not listed`)] : []),
       v_flex().id("review-nav-files").flex_1().min_h(0).px(8).pt(3).pb(14).gap(3).overflow_y_scrollbar().track_scroll(this.fileScroll).children(rows),
       foot(t, files.length ? `${seen} of ${files.length} viewed` : "", "j k file · v viewed · esc back"),
+    ];
+  }
+
+  // The tour's outline: its parts in order, each with what it covers; the
+  // one shown has the sidebar's selected tint, the ones seen a tick.
+  renderGuide(t) {
+    const snap = shared(SNAPSHOT);
+    const tour = tourOf(shared(OPEN), snap);
+    const ready = tour?.status === "ready" ? tour : null;
+    const { index, seen } = ready ? partOf(ready) : { index: -1, seen: [] };
+    // The first part counts as seen once it shows.
+    if (ready && !seen.includes(index)) showPart(ready, index);
+    const status = snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error
+      : !tour || tour.status === "loading" ? "Writing the tour…" : !ready ? `No tour: ${tour.reason ?? tour.error}` : null;
+    const rows = (ready?.parts ?? []).map((p, i) => {
+      const files = [...new Set(p.hunks.map((h) => h.path.slice(h.path.lastIndexOf("/") + 1)))];
+      const on = i === index;
+      const done = seen.includes(i);
+      return v_flex().id(`part-${i}`).h(40).flex_none().px(10).gap(2).justify_center().rounded(8).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected))
+        .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
+        .on_click((_e, cx) => { this.handle.focus(); showPart(ready, i); cx.notify(); })
+        .child(h_flex().min_w(0).gap(7).items_center()
+          .child(div().w(12).flex_none().text_size(10.5).font_family(mono()).text_color(done ? (t.ansi2 ?? t.done) : t.dim).child(String(i + 1)))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(t.foreground)
+            .when(on, (el) => el.font_semibold()).child(p.title)))
+        .child(div().pl(19).min_w(0).truncate().text_size(10.5).text_color(t.dim)
+          .child(`${p.hunks.length} ${p.hunks.length === 1 ? "change" : "changes"} · ${files.join(", ")}`));
+    });
+    const back = h_flex().id("review-nav-back").gap(4).items_center().cursor_pointer().hover((st) => st.text_color(t.foreground))
+      .on_click((_e, cx) => { this.handle.focus(); setShared(TAB, "description"); cx.notify(); })
+      .child(svg("mods/workspace-chrome/chevron-left.svg").size(11).flex_none())
+      .child("All pull requests");
+    const n = ready?.parts.length ?? 0;
+    const read = ready ? ready.parts.filter((_p, i) => seen.includes(i)).length : 0;
+    return [
+      top(t, back, tour?.status === "loading" ? working(t, "Tour") : null),
+      ...(status ? [div().flex_none().px(16).pb(8).text_size(12).text_color(snap?.status === "error" || tour?.status === "error" ? t.blocked : t.muted).child(status)] : []),
+      div().flex_none().px(8).child(heading(t, "h-tour", "Tour", n || null, n && read === n ? (t.ansi2 ?? t.done) : t.dim)),
+      v_flex().id("review-nav-parts").flex_1().min_h(0).px(8).pt(3).pb(14).gap(3).overflow_y_scrollbar().track_scroll(this.partScroll).children(rows),
+      foot(t, n ? `${read} of ${n} seen` : "", "j k part · esc back"),
     ];
   }
 }
