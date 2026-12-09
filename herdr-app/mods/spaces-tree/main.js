@@ -1500,6 +1500,13 @@ export default class SpacesTree extends View {
       .transition("height", SLIDE).transition("opacity", SLIDE);
   }
 
+  // `row`, `height` px tall with `gap` px above it, in a slot that slides open
+  // and shut (grow). A list's own gap would stay around a shut row, so a
+  // folded section would still take `gap` px for each row it hides.
+  spaced(row, key, height, open, gap = 3) {
+    return this.grow(v_flex(), key, height + gap, open).flex_none().child(row.flex_none().mt(gap).h(height));
+  }
+
   // `el` as a row `height` px tall that never slides, noted as grow's are.
   fixed(el, key, height) {
     this.heights?.push({ key, height });
@@ -1670,8 +1677,8 @@ export default class SpacesTree extends View {
       ? div().id(`act-mark-${key}-blocked`).w(12).flex_none().text_size(11).font_family(MARK_FONT).text_color(t.blocked)
         .loop("opacity", { from: 0.35, to: 1, period: 1200 }).child(GLYPH.blocked)
       : this.mark(t, item.dot, `act-${key}`);
-    return this.grow(v_flex(), `act-row-${key}`, item.where ? 40 : 28, open)
-      .flex_none()
+    const row = v_flex()
+      .id(`act-item-${key}`)
       .relative()
       .px(10)
       .gap(2)
@@ -1697,6 +1704,7 @@ export default class SpacesTree extends View {
             .when(blocked, (el) => el.font_semibold()).child(item.age)),
       )
       .when(Boolean(item.where), (el) => el.child(div().pl(19).min_w(0).truncate().text_size(10.5).text_color(t.dim).child(item.where)));
+    return this.spaced(row, `act-row-${key}`, item.where ? 40 : 28, open);
   }
 
   // Four sections, each shown only when it has rows and folded by its
@@ -1715,15 +1723,15 @@ export default class SpacesTree extends View {
     let contentH = 18;
     const out = sections.flatMap((s, i) => {
       const folded = this.foldedActivity.has(s.key);
-      // A 24-high heading (8 above it after the first: its margin and the
-      // band's gap), then each row and the 3 gap before it.
+      // A 24-high heading (8 above it after the first), then each row and
+      // the 3 above it (spaced).
       contentH += (i ? 8 : 0) + 24 + (folded ? 0 : s.items.reduce((sum, x) => sum + 3 + rowH(x), 0));
       return [
         h_flex()
           .id(`act-head-${s.key}`)
           .h(24)
           .flex_none()
-          .when(i > 0, (el) => el.mt(5))
+          .when(i > 0, (el) => el.mt(8))
           .px(6)
           .gap(5)
           .items_center()
@@ -1747,7 +1755,6 @@ export default class SpacesTree extends View {
       .px(10)
       .pt(8)
       .pb(10)
-      .gap(3)
       .border_b(1)
       .border_color(t.border)
       .when(capped, (el) => el.h(350).overflow_y_scrollbar())
@@ -1762,9 +1769,9 @@ export default class SpacesTree extends View {
     const finished = pr?.state === "merged" || pr?.state === "closed";
     const repo = g?.name ?? reviewRef(r.review)?.repo ?? "";
     const top = this.agentsOf(w).map((a) => this.dotOf(a)).reduce((m, d) => (m && RANK[m] >= RANK[d] ? m : d), null);
-    return v_flex().id(`review-card-${w.id}`).flex_none().relative()
+    const card = v_flex().id(`review-card-${w.id}`).relative()
       .child(this.tint(`review-tint-${w.id}`, t.selected, w.active && open))
-      .child(this.grow(h_flex(), `review-${w.id}`, 28, open)
+      .child(h_flex().id(`review-row-${w.id}`).h(28)
         .relative()
         .px(8)
         .gap(9)
@@ -1780,6 +1787,7 @@ export default class SpacesTree extends View {
           .child(pr ? `#${pr.number} ${pr.title}` : w.name))
         .when(Boolean(repo), (el) => el.child(div().flex_none().max_w(90).truncate().text_size(11.5).text_color(t.dim).child(repo)))
         .when(Boolean(top), (el) => el.child(this.mark(t, top, `review-${w.id}`))));
+    return this.spaced(card, `review-${w.id}`, 28, open);
   }
 
   // Review Spaces, pinned below the tree; the heading folds them.
@@ -1812,7 +1820,6 @@ export default class SpacesTree extends View {
       .px(10)
       .pt(8)
       .pb(10)
-      .gap(3)
       .border_t(1)
       .border_color(t.border)
       .when(contentH > 220, (el) => el.h(220).overflow_y_scrollbar())

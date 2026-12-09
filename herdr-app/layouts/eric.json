@@ -164,6 +164,19 @@
               }
             },
             {
+              "id": "status-worktree-dialog",
+              "type": "block",
+              "size": {
+                "px": 0
+              },
+              "content": {
+                "mod": "worktree-dialog",
+                "props": {
+                  "part": "worker"
+                }
+              }
+            },
+            {
               "id": "status-theme-keys",
               "type": "block",
               "size": {

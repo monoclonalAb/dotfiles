@@ -37,7 +37,15 @@ extension statuses (quota, account, skills, tokens per second), with the usage
 figures on the right. When a row is too wide for the terminal, it compacts
 before splitting onto a row below:
 
-- Row 1 drops the model's `(provider)`, as in Pi's own footer.
+- Row 1 drops the model's `(provider)`, as in Pi's own footer, then shortens the
+  folder only as far as the model needs. Parent folders shrink to their first
+  letter one at a time from the left, then the last folder and the branch lose
+  their middles, sharing the room left:
+  `~/.h/w/r/task-audit-…-addresses (task/audit-…-addresses)` for a Herdr
+  worktree at 80 columns. Below 12 columns for either name, the model moves to
+  a row of its own and the folder, shortened the same way, takes the whole row.
+  Narrower still (35 columns for that worktree), the row is cut at the edge
+  with `...`, which can also hide a session name.
 - Row 2 progressively drops `(sub)`/`(auto)` and extra decimals, then raw
   `R…`/`W…` cache counts (keeping `CH…%`), then compacts the statuses (hiding
   the default `@main` while keeping switched accounts such as `@work`, and
@@ -62,7 +70,7 @@ value in its own colour, numbers bold, labels and separators dim.
 The colour names are those of Pi's light theme; the dark theme uses its own
 shades of the same theme slots. The extension has Pi draw its footer 1000
 columns wide, so nothing is cut, then splits and fits the parts itself. It only
-moves and colours Pi's text: a word it does not recognise stays dim, and if the
+moves, colours and shortens Pi's text: a word it does not recognise stays dim, and if the
 folder text ever differs from what it expects, Pi's is shown as is. The
 extension statuses keep their own colours. There is no MCP count: every
 configured server is always enabled, so `/mcp` is the place to check connections.
@@ -93,7 +101,8 @@ dotfiles-link check
 
 The unit suite checks resource summarization, bounded rendering, separated expansion,
 the colours, the two-row layout at 146 columns, that narrower rows split without
-losing text or overflowing, and that Pi's footer is wrapped only once and keeps
+losing text or overflowing, that a long folder shortens only as far as the model
+needs, and that Pi's footer is wrapped only once and keeps
 the layout across a session change. The own-PTY test combines this extension with
 synthetic quotas and a synthetic `mcp.json` in an isolated quiet-startup Pi process
 with built-in MCP unloaded. It checks the two rows, the colours, that no MCP count
