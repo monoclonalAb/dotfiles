@@ -50,9 +50,27 @@ items 1-9 of Devin Review (artifact `2026-11-21-devin-review-flow`):
   `init()`, so guard side effects with `checking()`.
 - **Keys:** bind per layout (`layout:eric` and `layout:review` sections of
   `keys.json`) so `C-a p` never cycles layouts. `C-a p` is unused today.
-- **Chat block:** a layout block can show `{ "terminal": "<address>" }` or
-  `{ "agent": "focused" }`; `layout.set` edits a personal layout. Which one can
-  show a per-PR terminal is unproven (step 6).
+- **Chat block (step 6 spike, 2026-12-10):** a layout block can show
+  `{ "terminal": "<address>" }` or `{ "agent": "focused" }`. In a copy of the
+  review layout, each showed two test terminals with no Space (`hc run`,
+  labelled `review-mode.test=1`) in turn, PR A, PR B, PR A, with no mod
+  restarted (a probe block's start time stayed put) and the window's Space,
+  tab and focused pane unchanged.
+  - `{ "terminal" }`, switched with `layout.set`: `layout.set` rewrites the
+    layout file, and `review.json` is a link into this repository, so each
+    switch would change a tracked file. Not for Review mode.
+  - `{ "agent": "focused" }`, switched with `agent.focus --terminal
+    <address>`: writes no file and leaves keyboard focus where it was. Before
+    any `agent.focus` it shows the focused pane's agent, one of your own
+    conversations, so step 7 keeps the block hidden until the open pull
+    request has its agent (`layout.hide`/`layout.show`; check in step 7 that
+    these save to `layouts/.state/`, not the file). Step 7 uses this one.
+  - Not tried: an `openOverlay` window with a `{ "terminal" }` block and a
+    `key`, which reopening replaces in place.
+  - `pane.focus --terminal` focuses the chat block. `C-a p` should still
+    reach the app with the chat focused, since the `terminal` key section
+    binds only `ctrl-a ctrl-a`, as it does from focused terminals in `eric`;
+    press it by hand in step 7.
 - **Existing review Spaces (#13):** `bin/review` labels its terminal
   `review.pr=<link>`. Review mode must not use that label.
 - **Credentials:** Herdr runs programs with the person's real login, and the
