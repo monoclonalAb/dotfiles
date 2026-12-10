@@ -39,6 +39,7 @@ def main(theme):
         (agent / "settings.json").write_text(json.dumps({
             "defaultProvider": "quota-test", "defaultModel": "fixture", "theme": theme,
             "quietStartup": True,
+            "radiusIntroShown": True,  # else Pi 1.9.1's first fullscreen start plays it and takes the keys
         }))
         (base / "AGENTS.md").write_text("Synthetic context; no secrets.\n")
         # MCP servers configured, so the footer would show a count if one were drawn.

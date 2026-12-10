@@ -38,6 +38,7 @@ def main():
         agent.mkdir(parents=True)
         (agent / "settings.json").write_text(json.dumps({
             "defaultProvider": "vim-test", "defaultModel": "fixture", "quietStartup": True,
+            "radiusIntroShown": True,  # else Pi 1.9.1's first fullscreen start plays it and takes the keys
         }))
         (agent / "models.json").write_text(json.dumps({"providers": {"vim-test": {
             "baseUrl": "http://127.0.0.1:1/v1", "api": "openai-completions", "apiKey": "synthetic-only",
