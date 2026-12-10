@@ -32,6 +32,7 @@ def main(theme):
         (agent / "settings.json").write_text(json.dumps({
             "defaultProvider": "openai-codex", "defaultModel": "gpt-6-astra",
             "theme": theme, "quietStartup": True,
+            "radiusIntroShown": True,  # else Pi 1.9.1's first fullscreen start plays it and takes the keys
         }))
         expiry = int(time.time() * 1000) + 3_600_000
         credential = lambda name: {"type": "oauth", "access": f"synthetic-{name}",
