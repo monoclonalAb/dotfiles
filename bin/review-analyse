@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Snapshot a GitHub pull request for Review mode, read its diff in pieces, tour it, and read its review threads.
+"""Snapshot a GitHub pull request for Review mode, read its diff in pieces, tour it, read its review threads, and post a review.
 
   review-analyse snapshot <link>
       Fetches the pull request into a cached blobless clone,
@@ -44,14 +44,34 @@
       comment on the whole file). Up to 500 threads of 100 comments, bodies
       cut at 8000 characters. Only reads: a GraphQL query, never a mutation.
 
+  review-analyse submit <link> <snapshot id> --op <id> --event COMMENT|APPROVE|REQUEST_CHANGES
+                 [--body <text>] [--drafts <JSON list>] [--accept-head <sha>] [--resume]
+  review-analyse post <link> <snapshot id> --op <id> --draft <JSON> [--accept-head <sha>] [--resume]
+      Post drafts with your login: `submit` as one review on the snapshot's
+      head (a pending review, its replies, then submitted), `post` one draft
+      now. Each operation is recorded in
+      ~/.local/state/herdr-review/<owner>/<repo>/<number>.ops.json, phase by
+      phase, before each step, and everything posted carries a hidden marker
+      (<!-- herdr-review <op> [<draft>] -->), so asking again with the same
+      --op finishes it without posting anything twice. They stop, posting
+      nothing, when the head or target branch moved since the snapshot
+      (status "changed": ask again with --accept-head to post on the commit
+      reviewed), when you have a pending review not started here ("blocked"),
+      or on approving your own pull request ("own"). With --resume, as after a
+      restart, a step whose answer was lost and which GitHub doesn't show is
+      not sent again ("unknown"); asking without it does. Prints {op, status,
+      message, url, head, drafts}.
+
 Review mode's mods run it (herdr-app/mods/review-nav and review-page); its
-plan is docs/plans/active/2026-11-25-review-mode.md (steps 3, 4 and 9). It reads
-GitHub with your login (gh, and git through your credential helper) and
-writes only under ~/.cache/herdr-review/, which can be deleted at any time.
+plan is docs/plans/active/2026-11-25-review-mode.md (steps 3, 4, 9 and 10).
+It reads GitHub with your login (gh, and git through your credential helper),
+writes to GitHub only through submit and post, and writes files only under
+~/.cache/herdr-review/ (deletable at any time) and the operation records.
 """
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -659,11 +679,16 @@ def thread_on(node, head):
     }
 
 
+def check_snapshot(snapshot_id):
+    parts = snapshot_id.split(":", 2)
+    if len(parts) != 3 or not SHA.match(parts[0]) or not SHA.match(parts[1]) or not parts[2]:
+        raise AnalyseError(f"not a snapshot id: {snapshot_id}")
+    return parts
+
+
 def threads(link, snapshot_id, env):
     owner, repo, number, link = parse_link(link)
-    parts = snapshot_id.split(":", 2)
-    if len(parts) != 3 or not SHA.match(parts[0]):
-        raise AnalyseError(f"not a snapshot id: {snapshot_id}")
+    parts = check_snapshot(snapshot_id)
     found, total, after = [], 0, None
     while True:
         args = ["gh", "api", "graphql", "-f", f"query={THREADS}", "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}"]
@@ -675,6 +700,231 @@ def threads(link, snapshot_id, env):
             break
         after = page["pageInfo"]["endCursor"]
     return {"pr": link, "snapshot": snapshot_id, "threads": found[:MAX_THREADS], "more": max(0, total - min(len(found), MAX_THREADS))}
+
+
+# Posting. Everything posted carries a hidden marker naming its operation
+# (and draft), and each operation is recorded, phase by phase, before each
+# step: an answer lost on the way back is then found on GitHub, never
+# guessed, and nothing whose answer was lost is posted again unless the
+# person asks again.
+EVENTS = {"COMMENT", "APPROVE", "REQUEST_CHANGES"}
+OP = re.compile(r"^[\w.-]{1,80}$")
+NOW = """query PullRequestNow($owner: String!, $repo: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    id state headRefOid baseRefName author { login }
+    reviews(last: 100) { nodes { id state body url author { login } comments(first: 100) { nodes { body url } } } } } } }"""
+ADD_REVIEW = """mutation($input: AddPullRequestReviewInput!) {
+  addPullRequestReview(input: $input) { pullRequestReview { id url } } }"""
+ADD_REPLY = """mutation($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { id url } } }"""
+SUBMIT = """mutation($input: SubmitPullRequestReviewInput!) {
+  submitPullRequestReview(input: $input) { pullRequestReview { id url } } }"""
+
+
+def graphql(query, variables, env, timeout=60):
+    """One GraphQL request through gh, its JSON on stdin; GitHub's errors raise."""
+    try:
+        result = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=json.dumps({"query": query, "variables": variables}).encode(),
+                                capture_output=True, env=env, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AnalyseError(f"gh: {error}")
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        data = None
+    if isinstance(data, dict) and data.get("errors"):
+        raise AnalyseError("GitHub: " + "; ".join(e.get("message", "?") for e in data["errors"]))
+    if result.returncode != 0 or not isinstance(data, dict) or "data" not in data:
+        raise AnalyseError((result.stderr.decode("utf-8", "replace").strip() or f"gh exited {result.returncode}").splitlines()[-1])
+    return data["data"]
+
+
+def marker(op, draft=None):
+    return f"<!-- herdr-review {op}{' ' + draft if draft else ''} -->"
+
+
+def marked(body, op, draft=None):
+    return f"{body.rstrip()}\n\n{marker(op, draft)}" if body.strip() else marker(op, draft)
+
+
+def check_drafts(drafts):
+    if not isinstance(drafts, list):
+        raise AnalyseError("drafts must be a JSON list")
+    for d in drafts:
+        if not isinstance(d, dict) or not isinstance(d.get("id"), str) or not OP.match(d["id"]) or not (d.get("body") or "").strip():
+            raise AnalyseError(f"not a draft: {json.dumps(d)[:200]}")
+        if d.get("thread"):
+            if not isinstance(d["thread"], str):
+                raise AnalyseError(f"not a draft: {d['id']}")
+        elif not (isinstance(d.get("path"), str) and d.get("side") in ("LEFT", "RIGHT") and isinstance(d.get("line"), int) and d["line"] > 0
+                  and (d.get("start_line") is None or (isinstance(d["start_line"], int) and 0 < d["start_line"] < d["line"]))):
+            raise AnalyseError(f"not a draft on lines: {d['id']}")
+    return drafts
+
+
+@contextlib.contextmanager
+def operations(owner, repo, number, link, env):
+    """The pull request's operation records, held for one process at a time."""
+    path = Path(env["HOME"]) / ".local/state/herdr-review" / owner.lower() / repo.lower() / f"{number}.ops.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(f".{number}.ops.lock"), "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            ops = json.loads(path.read_text())
+            if ops.get("pr") != link or not isinstance(ops.get("ops"), dict):
+                raise ValueError
+        except (OSError, ValueError):
+            ops = {"pr": link, "ops": {}}
+
+        def save():
+            fresh = path.with_name(f".{number}.ops.{os.getpid()}")
+            fresh.write_text(json.dumps(ops, indent=1))
+            fresh.rename(path)
+        yield ops, save
+
+
+def pull_request_now(owner, repo, number, env):
+    data = graphql(NOW, {"owner": owner, "repo": repo, "number": number}, env)
+    pr = data["repository"]["pullRequest"]
+    viewer = data["viewer"]["login"]
+    mine = [r for r in pr["reviews"]["nodes"] if (r.get("author") or {}).get("login") == viewer]
+    return pr, viewer, mine
+
+
+def finding(op, rec, status, message, **more):
+    return {"op": op, "kind": rec["kind"], "status": status, "message": message, **more}
+
+
+def moved(pr, rec, accept_head):
+    """Why the pull request is no longer what the person confirmed, or None."""
+    if pr["state"] != "OPEN":
+        return "closed", f"The pull request is {pr['state'].lower()}."
+    if pr["baseRefName"] != rec["base"]:
+        return "changed", f"The pull request now targets {pr['baseRefName']}, not {rec['base']}."
+    if pr["headRefOid"] not in (rec["head"], accept_head):
+        return "changed", f"New commits arrived (head {pr['headRefOid'][:7]}). Your comments are on {rec['head'][:7]}, the commit you reviewed."
+    return None
+
+
+def begin(ops, save, op, snapshot_id, kind, fields, resume):
+    rec = ops["ops"].get(op)
+    if rec is None:
+        if resume:
+            raise AnalyseError(f"nothing to resume: {op} was never started")
+        head, _merge_base, base = snapshot_id.split(":", 2)
+        rec = {"kind": kind, "snapshot": snapshot_id, "head": head, "base": base, "phase": "start",
+               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **fields}
+        ops["ops"][op] = rec
+        save()  # the record comes before anything is posted
+    elif rec["kind"] != kind or rec["snapshot"] != snapshot_id:
+        raise AnalyseError(f"{op} is another operation")
+    return rec
+
+
+def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env):
+    """Posts the drafts as one review and submits it."""
+    owner, repo, number, link = parse_link(link)
+    check_snapshot(snapshot_id)
+    if not OP.match(op or ""):
+        raise AnalyseError(f"not an operation id: {op}")
+    if not resume:
+        if event not in EVENTS:
+            raise AnalyseError(f"not a review event: {event}")
+        check_drafts(drafts)
+    with operations(owner, repo, number, link, env) as (ops, save):
+        rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts}, resume)
+
+        def note(**changes):
+            rec.update(changes)
+            save()
+
+        done = lambda: finding(op, rec, "done", "Submitted.", url=rec.get("url"), drafts=[d["id"] for d in rec["drafts"]])
+        if rec["phase"] == "submitted":
+            return done()
+        pr, viewer, mine = pull_request_now(owner, repo, number, env)
+        ours = next((r for r in mine if marker(op) in (r.get("body") or "")), None)
+        if ours and ours["state"] != "PENDING":
+            note(phase="submitted", url=ours["url"])
+            return done()
+        pending = next((r for r in mine if r["state"] == "PENDING"), None)
+        if pending and pending is not ours:
+            return finding(op, rec, "blocked", "You have a pending review on GitHub that wasn't started here. Submit or discard it on GitHub first.")
+        if rec["event"] != "COMMENT" and (pr.get("author") or {}).get("login") == viewer:
+            return finding(op, rec, "own", "GitHub doesn't let you approve or request changes on your own pull request.")
+        stop = moved(pr, rec, accept_head)
+        if stop:
+            return finding(op, rec, stop[0], stop[1], head=pr["headRefOid"])
+        if pending is None:
+            if resume and rec["phase"] != "start":
+                return finding(op, rec, "unknown", "The last attempt's answer was lost and GitHub shows no review from it. Submit again to try once more.")
+            note(phase="creating")
+            threads = [{"path": d["path"], "line": d["line"], "side": d["side"], "body": marked(d["body"], op, d["id"]),
+                        **({"startLine": d["start_line"], "startSide": d["side"]} if d.get("start_line") else {})}
+                       for d in rec["drafts"] if not d.get("thread")]
+            made = graphql(ADD_REVIEW, {"input": {"pullRequestId": pr["id"], "commitOID": rec["head"], "body": marker(op), "threads": threads}}, env)
+            pending = {"id": made["addPullRequestReview"]["pullRequestReview"]["id"], "comments": {"nodes": []}}
+        note(phase="created", review=pending["id"])
+        have = "\n".join(c.get("body") or "" for c in pending["comments"]["nodes"])
+        for d in rec["drafts"]:
+            if d.get("thread") and marker(op, d["id"]) not in have:
+                graphql(ADD_REPLY, {"input": {"pullRequestReviewId": pending["id"], "pullRequestReviewThreadId": d["thread"],
+                                              "body": marked(d["body"], op, d["id"])}}, env)
+        # The head and base once more, just before it goes out.
+        pr, viewer, mine = pull_request_now(owner, repo, number, env)
+        stop = moved(pr, rec, accept_head)
+        if stop:
+            return finding(op, rec, stop[0], stop[1], head=pr["headRefOid"])
+        if resume and rec["phase"] == "submitting":
+            return finding(op, rec, "unknown", "The last attempt to submit lost its answer and the review is still pending on GitHub. Submit again to try once more.")
+        note(phase="submitting")
+        sent = graphql(SUBMIT, {"input": {"pullRequestReviewId": pending["id"], "event": rec["event"], "body": marked(rec["body"] or "", op)}}, env)
+        note(phase="submitted", url=sent["submitPullRequestReview"]["pullRequestReview"]["url"])
+        return done()
+
+
+def post(link, snapshot_id, op, draft, accept_head, resume, env):
+    """Posts one draft now, outside a review: a comment on lines, or a reply."""
+    owner, repo, number, link = parse_link(link)
+    check_snapshot(snapshot_id)
+    if not OP.match(op or ""):
+        raise AnalyseError(f"not an operation id: {op}")
+    if not resume:
+        check_drafts([draft])
+    with operations(owner, repo, number, link, env) as (ops, save):
+        rec = begin(ops, save, op, snapshot_id, "comment", {"draft": draft}, resume)
+        d = rec["draft"]
+
+        def note(**changes):
+            rec.update(changes)
+            save()
+
+        done = lambda: finding(op, rec, "done", "Posted.", url=rec.get("url"), drafts=[d["id"]])
+        if rec["phase"] == "posted":
+            return done()
+        pr, _viewer, mine = pull_request_now(owner, repo, number, env)
+        landed = next((c for r in mine for c in r["comments"]["nodes"] if marker(op, d["id"]) in (c.get("body") or "")), None)
+        if landed:
+            note(phase="posted", url=landed["url"])
+            return done()
+        if any(r["state"] == "PENDING" for r in mine):
+            return finding(op, rec, "blocked", "You have a pending review on GitHub; a comment now would join it. Submit or discard it first.")
+        stop = moved(pr, rec, accept_head)
+        if stop:
+            return finding(op, rec, stop[0], stop[1], head=pr["headRefOid"])
+        if resume and rec["phase"] == "posting":
+            return finding(op, rec, "unknown", "The last attempt's answer was lost and GitHub shows no such comment. Post again to try once more.")
+        note(phase="posting")
+        if d.get("thread"):
+            sent = graphql(ADD_REPLY, {"input": {"pullRequestReviewThreadId": d["thread"], "body": marked(d["body"], op, d["id"])}}, env)
+            url = sent["addPullRequestReviewThreadReply"]["comment"]["url"]
+        else:
+            thread = {"path": d["path"], "line": d["line"], "side": d["side"], "body": marked(d["body"], op, d["id"]),
+                      **({"startLine": d["start_line"], "startSide": d["side"]} if d.get("start_line") else {})}
+            sent = graphql(ADD_REVIEW, {"input": {"pullRequestId": pr["id"], "commitOID": rec["head"], "event": "COMMENT", "threads": [thread]}}, env)
+            url = sent["addPullRequestReview"]["pullRequestReview"]["url"]
+        note(phase="posted", url=url)
+        return done()
 
 
 def main(argv=None):
@@ -696,11 +946,31 @@ def main(argv=None):
     said = commands.add_parser("threads", help="the pull request's review threads, placed on a snapshot")
     said.add_argument("link")
     said.add_argument("snapshot")
+    review = commands.add_parser("submit", help="post drafts as one review and submit it")
+    review.add_argument("link")
+    review.add_argument("snapshot")
+    review.add_argument("--op", required=True, help="the operation's id, the same when asked again")
+    review.add_argument("--event", default="COMMENT", choices=sorted(EVENTS))
+    review.add_argument("--body", default="")
+    review.add_argument("--drafts", default="[]", help="the drafts, as a JSON list")
+    review.add_argument("--accept-head", default=None, help="post even though the head is now this commit")
+    review.add_argument("--resume", action="store_true", help="carry on after a restart: never posts again what lost its answer")
+    now = commands.add_parser("post", help="post one draft now, outside a review")
+    now.add_argument("link")
+    now.add_argument("snapshot")
+    now.add_argument("--op", required=True)
+    now.add_argument("--draft", default="null", help="the draft, as JSON")
+    now.add_argument("--accept-head", default=None)
+    now.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     env = environment()
     try:
         if args.command == "snapshot":
             answer = snapshot(args.link, env)
+        elif args.command == "submit":
+            answer = submit(args.link, args.snapshot, args.op, args.event, args.body, json.loads(args.drafts), args.accept_head, args.resume, env)
+        elif args.command == "post":
+            answer = post(args.link, args.snapshot, args.op, json.loads(args.draft), args.accept_head, args.resume, env)
         elif args.command == "threads":
             answer = threads(args.link, args.snapshot, env)
         elif args.command == "tour":
