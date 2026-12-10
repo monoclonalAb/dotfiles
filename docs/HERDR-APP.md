@@ -834,7 +834,8 @@ to the snapshot they were written on.
 
 The tour's agent also looks for bugs. Its **findings** sit one row under the
 line each is on in Files: **Bug** (red), **Likely bug** (orange) or **Minor**
-(grey), and the file list counts each file's open ones. A click opens the
+(grey), and the file list counts each file's open ones; one on a line the diff
+doesn't show sits at the top of its file. A click opens the
 finding in the panel: what goes wrong and when, a suggested fix, **Comment on
 this line** (a draft on it) and **Mark invalid**. After a push, the new
 snapshot keeps the last one's findings it can still place: one whose line's
