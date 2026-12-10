@@ -57,7 +57,9 @@ def against_devin(links):
         snap, found = findings(link)
         comments = json.loads(subprocess.run(["gh", "api", f"repos/{owner}/{repo}/pulls/{number}/comments", "--paginate"],
                                              capture_output=True, text=True, check=True).stdout)
-        devin = [c for c in comments if "devin" in c["user"]["login"] and c["commit_id"] == snap["head"] and (c.get("line") or c.get("original_line"))]
+        # Findings are on the new file's lines: only Devin's comments on those compare.
+        devin = [c for c in comments if "devin" in c["user"]["login"] and c["commit_id"] == snap["head"] and (c.get("line") or c.get("original_line"))
+                 and c.get("side", "RIGHT") == "RIGHT"]
         matched = [c for c in devin if any(f["path"] == c["path"] and abs(f["line"] - (c.get("line") or c["original_line"])) <= 5 for f in found)]
         hits, total = hits + len(matched), total + len(devin)
         print(f"{link}: {len(found)} findings; Devin {len(devin)}, of which {len(matched)} near one of ours")

@@ -289,7 +289,8 @@ const sideKeys = (row) => (row.kind === "add" ? [`RIGHT:${row.new}`] : row.kind 
 // The diff's rows with this file's review threads, drafts and findings after
 // the line each is on (its side and line, as GitHub counts them), a reply
 // draft after its thread, and the threads not on the snapshot's lines (or
-// whose thread is gone) and stale findings first. Each row also gets the
+// whose thread is gone) and findings stale or on lines the diff doesn't
+// show first. Each row also gets the
 // number of its hunk: a range of lines stays in one.
 export function withMarkers(rows, path, threads, drafts, findings = []) {
   const mine = (threads ?? []).filter((t) => t.path === path);
@@ -308,7 +309,7 @@ export function withMarkers(rows, path, threads, drafts, findings = []) {
   }
   for (const f of findings ?? []) {
     if (f.path !== path) continue;
-    if (f.status === "open") put(`RIGHT:${f.line}`, [{ kind: "finding", finding: f }]);
+    if (f.status === "open" && f.in_diff !== false) put(`RIGHT:${f.line}`, [{ kind: "finding", finding: f }]);
     else first.push({ kind: "finding", finding: f });
   }
   const out = [...first];
@@ -498,11 +499,12 @@ export default class ReviewPage extends View {
       await before;
       try {
         const marks = await saveMark({ read: readTextFile, write: writeTextFile }, home(), link, id, mark);
-        if (this.saving === saving) setShared(MARKS, { pr: link, marks });
+        // Unless another pull request's marks are showing by now.
+        if (this.saving === saving && shared(MARKS)?.pr === link) setShared(MARKS, { pr: link, marks });
         this.saveError = null;
       } catch (e) {
         this.saveError = String(e?.message ?? e).split("\n")[0];
-        setShared(MARKS, { pr: link, marks: kept });
+        if (shared(MARKS)?.pr === link) setShared(MARKS, { pr: link, marks: kept });
       }
       done();
       if (this.saving === saving) this.saving = null;
@@ -817,12 +819,7 @@ export default class ReviewPage extends View {
     const subject = shared(SUBJECT);
     const open = subject?.pr === file.pr && subject.snapshot === file.snapshot && subject.path === file.path ? subject : null;
     const count = rows.length + (diff.more || diff.loading || diff.error ? 1 : 0);
-    const keyOf = (i) => {
-      const row = rows[i];
-      if (!row) return `${diff.key}\nmore`;
-      return row.kind === "thread" ? `${diff.key}\nthread\n${row.thread.id}` : row.kind === "draft" ? `${diff.key}\ndraft\n${row.draft.id}`
-        : row.kind === "finding" ? `${diff.key}\nfinding\n${row.finding.id}` : `${diff.key}\n${i}`;
-    };
+    const keyOf = (i) => this.rowKey(file.snapshot, file.path, rows, i);
     // Rows can't hold click handlers (the app throws); the list's own
     // on_item_click gets the clicked row's key.
     const list = this.height > 0 && uniform_list("review-diff-lines", count, keyOf, (range) => {
@@ -849,6 +846,16 @@ export default class ReviewPage extends View {
         })
         .when(!!list, (el) => el.child(list)))
       .when(!!panel, (el) => el.child(panel));
+  }
+
+  // A diff row's key: what it is, then which, after the file's own key, so
+  // a file called "thread" is still just a file.
+  rowKey(snapshot, path, rows, i) {
+    const row = rows[i];
+    const key = `${snapshot}\n${path}`;
+    if (!row) return `${key}\nmore`;
+    return row.kind === "thread" ? `${key}\nthread\n${row.thread.id}` : row.kind === "draft" ? `${key}\ndraft\n${row.draft.id}`
+      : row.kind === "finding" ? `${key}\nfinding\n${row.finding.id}` : `${key}\nline\n${i}`;
   }
 
   // A click in the diff: a line opens the panel on it (with Shift, from the
@@ -1123,6 +1130,7 @@ function diffRow(t, row, id, selected = false, marks = {}) {
       .child(div().w(3).h(12).flex_none().rounded(2).bg(tone))
       .child(div().flex_none().text_size(11.5).font_semibold().text_color(tone).child(FINDING_LABEL[f.severity] ?? "Minor"))
       .when(off, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(marks?.[f.id] === "invalid" ? "invalid" : "its line changed")))
+      .when(!off && f.in_diff === false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`line ${f.line}, outside the diff`)))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(f.title));
   }
   if (row.kind === "thread" || row.kind === "draft") {

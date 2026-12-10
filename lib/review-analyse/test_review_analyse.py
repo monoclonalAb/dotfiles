@@ -562,23 +562,26 @@ class ReviewAnalyse(unittest.TestCase):
         base = self.base_repo()
         self.git("switch", "-q", "-c", "feature")
         long_bug = "x" * 1000 + "BUG"
-        self.write("f.txt", f"a\u2028b\nTARGET\n{long_bug}\n")
+        long_kept = "y" * 1000 + "KEPT"
+        self.write("f.txt", f"a\u2028b\nTARGET\n{long_bug}\n{long_kept}\n")
         first = self.commit("first")
         self.publish(first, base)
         old, _ = self.answer("snapshot", LINK)
         reply = json.loads(self.reply(["H1"]))
         reply["findings"] = [{"severity": "red", "file": "f.txt", "line": 2, "title": "Target"},
-                             {"severity": "red", "file": "f.txt", "line": 3, "title": "Long"}]
+                             {"severity": "red", "file": "f.txt", "line": 3, "title": "Long"},
+                             {"severity": "red", "file": "f.txt", "line": 4, "title": "Long, kept"}]
         self.fake_pi(reply=json.dumps(reply))
         tour, _ = self.answer("tour", LINK, old["snapshot"])
-        self.assertEqual([f["text"] for f in tour["findings"]], ["TARGET", ("x" * 1000)])
-        self.write("f.txt", "ab\nTARGET\n" + "x" * 1000 + "FIX\n")
+        self.assertEqual([f["text"] for f in tour["findings"]], ["TARGET", "x" * 1000, "y" * 1000])
+        self.write("f.txt", "ab\nTARGET\n" + "x" * 1000 + "FIX\n" + long_kept + "\n")
         pushed = self.commit("pushed")
         self.publish(pushed, base)
         new, _ = self.answer("snapshot", LINK)
         carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(tour["findings"]))
-        self.assertEqual([(f["title"], f["status"], f["line"]) for f in carried["findings"]], [("Target", "open", 2), ("Long", "stale", 3)])
-        self.assertEqual([f["in_diff"] for f in carried["findings"] if f["status"] == "open"], [True])
+        self.assertEqual([(f["title"], f["status"], f["line"]) for f in carried["findings"]],
+                         [("Target", "open", 2), ("Long", "stale", 3), ("Long, kept", "open", 4)])
+        self.assertEqual([f["in_diff"] for f in carried["findings"] if f["status"] == "open"], [True, True])
 
     def test_the_agent_has_no_tools_and_no_github_login(self):
         snap = self.snapshot_of_feature()

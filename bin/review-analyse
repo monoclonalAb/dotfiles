@@ -111,7 +111,7 @@ TOUR_MODEL = "openai-codex/gpt-6.2-sol"
 MODEL = re.compile(r"^[\w.-]+/[\w.-]+$")
 TOUR_THINKING = "high"
 TOUR_TIMEOUT = 300
-TOUR_VERSION = 3  # change it when the prompt or the tour's shape changes, so tours are made again
+TOUR_VERSION = 4  # change it when the prompt or the tour's shape changes, so tours are made again
 MAX_HUNKS = 600
 HUNK_LINES = 300  # lines of one hunk the agent reads
 DIFF_BUDGET = 400_000  # characters of hunks the agent reads, past which there is no tour
@@ -476,8 +476,8 @@ def read_reply(text, hunks):
         return None, f"the agent put hunks in two groups: {', '.join(twice[:5])}"
     if missing:
         return None, f"the agent left out {len(missing)} of {len(hunks)} hunks"
-    findings = [{k: f[k] for k in ("severity", "file", "line", "title", "explanation", "suggested_fix") if k in f}
-                for f in (data.get("findings") if isinstance(data.get("findings"), list) else []) if isinstance(f, dict)][:50]
+    findings = [{k: f[k] for k in ("severity", "file", "line", "title", "explanation", "suggested_fix") if k in f} if isinstance(f, dict) else None
+                for f in (data.get("findings") if isinstance(data.get("findings"), list) else [])][:50]
     return {"overview": plain(data.get("overview"), 4000), "parts": parts, "findings": findings}, None
 
 
@@ -576,7 +576,7 @@ def make_tour(link, snapshot_id, model, env, timeout):
                "cost": (usage.get("cost") or {}).get("total"), "tokens": {k: usage.get(k) for k in ("input", "output", "cacheRead")}}
     if tour is None:
         return answer | {"status": "fallback", "reason": reason}
-    tour["findings"], dropped = anchor_findings(tour["findings"], repo_path, head, files, env)
+    tour["findings"], dropped = anchor_findings(tour["findings"], repo_path, head, files, env, merge_base)
     return answer | {"status": "ready", "findings_dropped": dropped} | tour
 
 
@@ -588,7 +588,9 @@ def head_lines(repo_path, head, path, env):
     result = subprocess.run(["git", "cat-file", "blob", f"{head}:{path}"], cwd=repo_path, env=env, capture_output=True)
     if result.returncode != 0 or b"\0" in result.stdout:
         return None
-    return result.stdout.decode("utf-8", "replace").splitlines()
+    # Lines as git counts them: only a newline ends one.
+    text = result.stdout.decode("utf-8", "replace")
+    return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
 
 
 def finding_id(path, text, title):
@@ -596,15 +598,34 @@ def finding_id(path, text, title):
     return "F" + hashlib.sha256(f"{path}\n{text.strip()}\n{title}".encode()).hexdigest()[:12]
 
 
-def anchor_findings(raw, repo_path, head, files, env):
-    """The agent's findings on lines of the head, each with its line's text, so
-    a later snapshot can find the line again. A finding on a file not in the
-    pull request, or past its end, is dropped (counted)."""
-    paths = {f["path"] for f in files if f["status"] != "removed"}
-    lines, out, dropped = {}, [], 0
+def line_hash(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()[:16]
+
+
+def diff_lines(repo_path, merge_base, head, entry, env):
+    """The new file's line numbers the diff shows."""
+    shown, new = set(), 0
+    with contextlib.closing(file_lines(repo_path, merge_base, head, entry, env)) as lines:
+        for line in lines:
+            hunk = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)", line)
+            if hunk:
+                new = int(hunk.group(1))
+            elif line.startswith(("+", " ")):
+                shown.add(new)
+                new += 1
+    return shown
+
+
+def anchor_findings(raw, repo_path, head, files, env, merge_base=None):
+    """The agent's findings on lines of the head, each with its line's text and
+    a hash of the whole line, so a later snapshot can find the line again, and
+    whether the diff shows it. A finding on a file not in the pull request,
+    past its end, or not in the shape asked for is dropped (counted)."""
+    entries = {f["path"]: f for f in files if f["status"] != "removed" and not f["too_large"]}
+    lines, shown, out, dropped = {}, {}, [], 0
     for f in raw:
-        path, line = f.get("file"), f.get("line")
-        if path not in paths or not isinstance(line, int) or line < 1:
+        path, line = (f.get("file"), f.get("line")) if isinstance(f, dict) else (None, None)
+        if not isinstance(path, str) or path not in entries or type(line) is not int or line < 1:
             dropped += 1
             continue
         if path not in lines:
@@ -612,11 +633,14 @@ def anchor_findings(raw, repo_path, head, files, env):
         if line > len(lines[path]):
             dropped += 1
             continue
+        if path not in shown:
+            shown[path] = diff_lines(repo_path, merge_base, head, entries[path], env) if merge_base else set()
         text = lines[path][line - 1][:WIDTH]
         title = plain(f.get("title"), 200) or "A possible bug"
         severity = str(f.get("severity", "")).strip().lower().replace("gray", "grey")
         finding = {"id": finding_id(path, text, title), "severity": severity if severity in SEVERITIES else "grey",
-                   "path": path, "side": "RIGHT", "line": line, "text": text, "title": title,
+                   "path": path, "side": "RIGHT", "line": line, "text": text, "hash": line_hash(lines[path][line - 1]),
+                   "in_diff": line in shown[path], "title": title,
                    "explanation": plain(f.get("explanation"), 4000), "suggested_fix": plain(f.get("suggested_fix"), 4000)}
         if all(o["id"] != finding["id"] for o in out):
             out.append(finding)
@@ -628,18 +652,23 @@ def carry(link, snapshot_id, findings, env):
     their line's words are now (the nearest, if several), else "stale". A
     finding is never taken as fixed here: its line changing says nothing
     about whether the bug went."""
-    _owner, _repo, link, repo_path, head, _merge_base, _base = pinned(link, snapshot_id, env)
-    lines, out = {}, []
+    _owner, _repo, link, repo_path, head, merge_base, _base = pinned(link, snapshot_id, env)
+    entries = {f["path"]: f for f in changed_files(repo_path, merge_base, head, env) if f["status"] != "removed" and not f["too_large"]}
+    lines, shown, out = {}, {}, []
     for f in findings:
-        if not isinstance(f, dict) or not isinstance(f.get("path"), str) or not isinstance(f.get("line"), int):
+        if not isinstance(f, dict) or not isinstance(f.get("path"), str) or type(f.get("line")) is not int:
             raise AnalyseError(f"not a finding: {json.dumps(f)[:200]}")
         if f["path"] not in lines:
             lines[f["path"]] = head_lines(repo_path, head, f["path"], env)
         now = lines[f["path"]]
-        words = (f.get("text") or "").strip()
-        at = [i + 1 for i, line in enumerate(now or []) if words and line[:WIDTH].strip() == words]
+        # The whole line, not just the words kept for showing.
+        want = f.get("hash") or line_hash(f.get("text") or "")
+        at = [i + 1 for i, line in enumerate(now or []) if line.strip() and line_hash(line) == want]
         if at:
-            out.append({**f, "status": "open", "line": min(at, key=lambda n: (abs(n - f["line"]), n))})
+            line = min(at, key=lambda n: (abs(n - f["line"]), n))
+            if f["path"] not in shown:
+                shown[f["path"]] = diff_lines(repo_path, merge_base, head, entries[f["path"]], env) if f["path"] in entries else set()
+            out.append({**f, "status": "open", "line": line, "in_diff": line in shown[f["path"]]})
         else:
             out.append({**f, "status": "stale"})
     return {"pr": link, "snapshot": snapshot_id, "findings": out}

@@ -704,8 +704,15 @@ export default class ReviewNav extends View {
           .filter((f) => !fresh.some((x) => x.id === f.id));
         const carried = before.length ? answer(await analyse(["carry", url, snapshot, `--findings=${JSON.stringify(before)}`], 60000)).findings : [];
         const all = [...fresh, ...carried];
-        await saveFindings({ read: readTextFile, write: writeTextFile }, home(), url, snapshot, all, Date.now());
-        next = { pr: url, snapshot, status: "ready", findings: all };
+        // A newer run started meanwhile: its findings are the ones to keep.
+        if (shared(FINDINGS)?.request !== request) return;
+        let error = null;
+        try {
+          await saveFindings({ read: readTextFile, write: writeTextFile }, home(), url, snapshot, all, Date.now());
+        } catch (e) {
+          error = String(e?.message ?? e).split("\n")[0]; // still shown, just not kept for the next push
+        }
+        next = { pr: url, snapshot, status: "ready", findings: all, error };
       } catch (e) {
         next = { pr: url, snapshot, status: "error", error: String(e?.message ?? e).split("\n")[0], findings: [] };
       }
