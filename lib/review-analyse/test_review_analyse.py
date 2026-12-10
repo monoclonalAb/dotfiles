@@ -78,7 +78,7 @@ request = json.load(sys.stdin)
 query, variables = request["query"], request.get("variables") or {}
 hub = state["github"]
 pr, me, reviews = hub["pr"], hub["viewer"], hub["reviews"]
-name = next((n for n in ("addPullRequestReviewThreadReply", "submitPullRequestReview", "addPullRequestReview") if n + "(" in query), "PullRequestNow")
+name = next((n for n in ("addPullRequestReviewThreadReply", "submitPullRequestReview", "addPullRequestReview", "ThreadsThere") if n + "(" in query), "PullRequestNow")
 with open(os.path.join(home, "github.log"), "a") as log:
     log.write(name + "\\n")
 def answer(data):
@@ -110,6 +110,12 @@ def new_id(kind):
     return f"{kind}{hub['next']}"
 url = lambda thing: f"https://github.com/example/app/pull/7#{thing}"
 mine_pending = [r for r in reviews if r["author"] == me and r["state"] == "PENDING"]
+if name == "ThreadsThere":
+    found = [None if i in hub.get("gone", []) else {"id": i} for i in variables["ids"]]
+    if None in found:
+        print(json.dumps({"data": {"nodes": found}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]}))
+        sys.exit(1)
+    answer({"nodes": found})
 if name == "PullRequestNow":
     seen = [r for r in reviews if r["state"] != "PENDING" or r["author"] == me]
     answer({"viewer": {"login": me}, "repository": {"pullRequest": {
@@ -862,9 +868,38 @@ class ReviewAnalyse(unittest.TestCase):
         for again in (self.run_command(*line, "--op", "op-c2"), self.submit(op="op-2")):
             answer = self.finished(again)
             self.assertEqual(answer["status"], "unsettled")
-            self.assertIn("d-range", answer["message"])
+            self.assertIn("src/a.ts:2-4", answer["message"], "named where it is")
+            self.assertIn("delete", answer["message"], "with the way out")
         self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
         self.assertEqual(self.finished(self.run_command(*line, "--op", "op-c"))["status"], "done", "the first post finishes it")
+
+    def test_an_older_post_asked_again_leaves_out_what_a_later_one_sent(self):
+        theirs = {"id": "PRR_0", "author": "eric", "state": "PENDING", "body": "in the browser", "commit": "a" * 40, "comments": []}
+        self.github(reviews=[theirs])
+        self.assertEqual(self.finished(self.submit(op="op-a", event="COMMENT", drafts=[self.RANGE]))["status"], "blocked")
+        hub = self.hub()
+        hub["reviews"] = []
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-b", "--draft", json.dumps(self.RANGE)))
+        self.finished(self.submit(op="op-a", event="COMMENT", drafts=[self.RANGE]))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+
+    def test_a_verdict_left_with_nothing_to_say_is_not_sent(self):
+        self.github()
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)))
+        result = self.run_command("submit", LINK, self.SNAP, "--op", "op-2", "--event", "REQUEST_CHANGES", "--body=", "--drafts", json.dumps([self.RANGE]))
+        answer = self.finished(result)
+        self.assertEqual(answer["status"], "empty")
+        self.assertEqual([r["state"] for r in self.mine()], ["COMMENTED"])
+
+    def test_a_reply_to_a_thread_gone_from_github_stops_before_anything_is_made(self):
+        self.github(gone=["PRRT_1"])
+        answer = self.finished(self.submit())
+        self.assertEqual(answer["status"], "gone")
+        self.assertIn("reply", answer["message"])
+        self.assertEqual(self.mine(), [])
+        without = self.finished(self.submit(op="op-2", drafts=[self.RANGE, self.OLD_LINE]))
+        self.assertEqual(without["status"], "done", "the other drafts aren't held up")
 
     def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
         self.github()
