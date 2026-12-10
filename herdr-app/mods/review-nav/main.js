@@ -402,6 +402,7 @@ export async function saveFindings(disk, home, link, snapshot, findings, at, cur
     const before = await disk.read(file);
     const after = withFindings(before, link, snapshot, findings, at);
     if (utf8Bytes(after) > MAX_STATE) throw new Error("the review's state file would pass 1 MiB; findings not kept");
+    if (!current()) return; // and again after the read, which can take a while
     try {
       await disk.write(file, after, before);
       return;
