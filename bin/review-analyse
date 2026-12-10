@@ -54,9 +54,9 @@
       phase, before each step, and everything posted carries a hidden marker
       (<!-- herdr-review <op> [<draft>] -->), so asking again with the same
       --op finishes it without posting anything twice. They stop, posting
-      nothing, when the head or target branch moved since the snapshot
-      (status "changed": ask again with --accept-head to post on the commit
-      reviewed), when you have a pending review not started here ("blocked"),
+      nothing, when the head moved since the snapshot (status "changed": ask
+      again with --accept-head to post on the commit reviewed) or the target
+      branch did ("retargeted"), when you have a pending review not started here ("blocked"),
       or on approving your own pull request ("own"). With --resume, as after a
       restart, a step whose answer was lost and which GitHub doesn't show is
       not sent again ("unknown"); asking without it does. Prints {op, status,
@@ -688,7 +688,9 @@ def check_snapshot(snapshot_id):
 
 def threads(link, snapshot_id, env):
     owner, repo, number, link = parse_link(link)
-    parts = check_snapshot(snapshot_id)
+    parts = snapshot_id.split(":", 2)
+    if len(parts) != 3 or not SHA.match(parts[0]):
+        raise AnalyseError(f"not a snapshot id: {snapshot_id}")
     found, total, after = [], 0, None
     while True:
         args = ["gh", "api", "graphql", "-f", f"query={THREADS}", "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}"]
@@ -708,6 +710,7 @@ def threads(link, snapshot_id, env):
 # guessed, and nothing whose answer was lost is posted again unless the
 # person asks again.
 EVENTS = {"COMMENT", "APPROVE", "REQUEST_CHANGES"}
+MAX_DRAFTS = 99
 OP = re.compile(r"^[\w.-]{1,80}$")
 NOW = """query PullRequestNow($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
@@ -772,7 +775,7 @@ def operations(owner, repo, number, link, env):
         fcntl.flock(held, fcntl.LOCK_EX)
         try:
             ops = json.loads(path.read_text())
-            if ops.get("pr") != link or not isinstance(ops.get("ops"), dict):
+            if str(ops.get("pr")).lower() != link.lower() or not isinstance(ops.get("ops"), dict):
                 raise ValueError
         except (OSError, ValueError):
             ops = {"pr": link, "ops": {}}
@@ -801,7 +804,7 @@ def moved(pr, rec, accept_head):
     if pr["state"] != "OPEN":
         return "closed", f"The pull request is {pr['state'].lower()}."
     if pr["baseRefName"] != rec["base"]:
-        return "changed", f"The pull request now targets {pr['baseRefName']}, not {rec['base']}."
+        return "retargeted", f"The pull request now targets {pr['baseRefName']}, not {rec['base']}: open it again to review it against that."
     if pr["headRefOid"] not in (rec["head"], accept_head):
         return "changed", f"New commits arrived (head {pr['headRefOid'][:7]}). Your comments are on {rec['head'][:7]}, the commit you reviewed."
     return None
@@ -832,6 +835,9 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
         if event not in EVENTS:
             raise AnalyseError(f"not a review event: {event}")
         check_drafts(drafts)
+        if len(drafts) > MAX_DRAFTS:
+            # Recovery reads a review's first 100 comments to find what landed.
+            raise AnalyseError(f"a review takes at most {MAX_DRAFTS} comments at once; post the rest with another")
     with operations(owner, repo, number, link, env) as (ops, save):
         rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts}, resume)
 
@@ -864,7 +870,8 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
                        for d in rec["drafts"] if not d.get("thread")]
             made = graphql(ADD_REVIEW, {"input": {"pullRequestId": pr["id"], "commitOID": rec["head"], "body": marker(op), "threads": threads}}, env)
             pending = {"id": made["addPullRequestReview"]["pullRequestReview"]["id"], "comments": {"nodes": []}}
-        note(phase="created", review=pending["id"])
+        # Adopted or made: a submit already tried stays recorded as tried.
+        note(phase="created" if rec["phase"] in ("start", "creating") else rec["phase"], review=pending["id"])
         have = "\n".join(c.get("body") or "" for c in pending["comments"]["nodes"])
         for d in rec["drafts"]:
             if d.get("thread") and marker(op, d["id"]) not in have:
