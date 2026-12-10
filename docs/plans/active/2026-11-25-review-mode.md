@@ -326,11 +326,11 @@ Rules:
 - [x] Step 1 (#47)
 - [x] Step 2 (#48)
 - [x] Step 3 (#50)
-- [ ] Step 4 (gate: Eric reads a tour)
+- [x] Step 4 (#76; gate passed)
 - [ ] Step 9
 - [ ] Step 10
 - [ ] Step 5
-- [ ] Step 6 (gate if the spike fails)
+- [x] Step 6 (#80; no gate needed)
 - [ ] Step 7
 - [ ] Step 8
 - [ ] Step 11
@@ -358,6 +358,10 @@ Rules:
   reply's findings are kept with the tour for step 5, not shown. Proposed.
 - **Where the tour shows:** the overview above the description; a Guide tab
   after Files, in the checklist's order. Proposed.
+- **Comments (step 9):** a thread or draft is one line under its diff line (a
+  list's rows can't hold their own buttons); a click opens a panel under the
+  diff with the thread and the draft's box. Shift and a click make a range,
+  within one hunk and side. Drafts save as you type. Proposed.
 - **Look follows the `eric` layout** (frosted cards, the sidebar's type and
   rows, a tab-bar top bar holding the tabs), replacing the Paper frames
   "D · Mix" with "E · Herdr look (PR open)" and "(Files)": Eric, 2026-12-09.
