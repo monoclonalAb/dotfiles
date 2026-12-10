@@ -837,6 +837,8 @@ export default class ReviewPage extends View {
         .when(!!this.bound?.draft && !busy && !(mine && mine.status !== "done"), (el) => el.child(button("review-comment-now", "Comment now", (cx) => this.commentNow(cx))))
         .when(mine?.status === "changed", (el) => el.child(button("review-comment-anyway", "Post on the commit reviewed",
           () => setShared(POST_ASK, { ...mine, accept_head: mine.head, nonce: opId() }))))
+        .when(mine?.status === "unsettled" && !!mine.earlier, (el) => el.child(button("review-comment-earlier", "Finish the earlier post",
+          () => setShared(POST_ASK, { pr: mine.pr, snapshot: mine.earlier.snapshot, op: mine.earlier.op, kind: mine.earlier.kind, finish: true, nonce: opId() }))))
         .when(retryable(mine), (el) => el.child(button("review-comment-again", "Post again",
           () => setShared(POST_ASK, { ...mine, nonce: opId() }))))
         .when(!!this.bound?.draft, (el) => el.child(button("review-comment-discard", "Delete draft", (cx) => this.discard(cx))))

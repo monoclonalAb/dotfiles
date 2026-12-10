@@ -827,7 +827,7 @@ def earlier(ops, op, drafts):
     """Of these drafts, those other operations posted (they are on GitHub),
     and those another operation tried and may have posted (its answer was
     lost, or it stopped part way)."""
-    posted, unsettled = set(), set()
+    posted, unsettled = set(), {}
     for other_op, other in ops["ops"].items():
         if other_op == op:
             continue
@@ -835,8 +835,9 @@ def earlier(ops, op, drafts):
         if other["phase"] in ("submitted", "posted"):
             posted |= {fingerprint(d) for d in theirs}
         elif other["phase"] != "start":
-            unsettled |= {d["id"] for d in theirs}
-    return [d for d in drafts if fingerprint(d) in posted], [d for d in drafts if d["id"] in unsettled]
+            unsettled.update({d["id"]: {"op": other_op, "kind": other["kind"], "snapshot": other["snapshot"]} for d in theirs})
+    held = [d for d in drafts if d["id"] in unsettled]
+    return [d for d in drafts if fingerprint(d) in posted], held, (unsettled[held[0]["id"]] if held else None)
 
 
 def where(d):
@@ -846,10 +847,10 @@ def where(d):
     return f"{d['path']}:{d['start_line']}-{d['line']}" if d.get("start_line") else f"{d['path']}:{d['line']}"
 
 
-def unsettled_finding(op, kind, drafts):
-    return {"op": op, "kind": kind, "status": "unsettled", "message":
-            f"An earlier post of {', '.join(map(where, drafts))} lost its answer or stopped part way. If it's on GitHub, "
-            "delete the draft here; if not, finish that post with Post again or Submit again. Then try this again."}
+def unsettled_finding(op, kind, drafts, earlier_op):
+    return {"op": op, "kind": kind, "status": "unsettled", "earlier": earlier_op, "message":
+            f"An earlier post of {', '.join(map(where, drafts))} lost its answer or stopped part way. Finish it "
+            "(Finish the earlier post), or delete the draft here if it's on GitHub. Then try this again."}
 
 
 def gone_threads(drafts, env):
@@ -897,9 +898,9 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
             if rec is not None:
                 begin(ops, save, op, snapshot_id, "review", {}, resume)  # the same operation?
                 event, body, drafts = rec["event"], rec["body"], rec.get("asked", rec["drafts"])
-            already, unsettled = earlier(ops, op, drafts)
+            already, unsettled, holder = earlier(ops, op, drafts)
             if unsettled:
-                return unsettled_finding(op, "review", unsettled)
+                return unsettled_finding(op, "review", unsettled, holder)
             left = [d for d in drafts if d not in already]
             if event != "APPROVE" and not left and not (body or "").strip():
                 return {"op": op, "kind": "review", "status": "empty", "message": "Its comments are on GitHub already and it has no summary: write one, or approve."}
@@ -916,13 +917,16 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
             rec.update(changes)
             save()
 
-        done = lambda: finding(op, rec, "done", "Submitted.", url=rec.get("url"), drafts=[d["id"] for d in rec["drafts"]] + rec.get("already", []))
+        done = lambda: finding(op, rec, "done", "Submitted.", url=rec.get("url"),
+                               drafts=rec.get("landed", [d["id"] for d in rec["drafts"]]) + rec.get("already", []))
         if rec["phase"] == "submitted":
             return done()
         pr, viewer, mine = pull_request_now(owner, repo, number, env)
         ours = next((r for r in mine if marker(op) in (r.get("body") or "")), None)
         if ours and ours["state"] != "PENDING":
-            note(phase="submitted", url=ours["url"])
+            # Submitted, here or on GitHub part way: only what is in it is posted.
+            bodies = "\n".join(c.get("body") or "" for c in ours["comments"]["nodes"])
+            note(phase="submitted", url=ours["url"], landed=[d["id"] for d in rec["drafts"] if marker(op, d["id"]) in bodies])
             return done()
         pending = next((r for r in mine if r["state"] == "PENDING"), None)
         if pending and pending is not ours:
@@ -949,6 +953,9 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
         have = "\n".join(c.get("body") or "" for c in pending["comments"]["nodes"])
         for d in rec["drafts"]:
             if d.get("thread") and marker(op, d["id"]) not in have:
+                if resume and d["id"] in rec.get("replying", []):
+                    return finding(op, rec, "unknown", "A reply's answer was lost and GitHub doesn't show it. Submit again to try once more.")
+                note(replying=sorted(set(rec.get("replying", [])) | {d["id"]}))
                 graphql(ADD_REPLY, {"input": {"pullRequestReviewId": pending["id"], "pullRequestReviewThreadId": d["thread"],
                                               "body": marked(d["body"], op, d["id"])}}, env)
         # The head and base once more, just before it goes out.
@@ -970,15 +977,17 @@ def post(link, snapshot_id, op, draft, accept_head, resume, env):
     check_snapshot(snapshot_id)
     if not OP.match(op or ""):
         raise AnalyseError(f"not an operation id: {op}")
-    if not resume:
+    if not resume and draft is not None:
         check_drafts([draft])
     with operations(owner, repo, number, link, env) as (ops, save):
         rec = ops["ops"].get(op)
+        if rec is None and draft is None:
+            raise AnalyseError(f"nothing to post: {op} isn't recorded and no draft was given")
         if not resume and (rec is None or rec["phase"] == "start"):
             asked = draft if rec is None else begin(ops, save, op, snapshot_id, "comment", {}, resume)["draft"]
-            already, unsettled = earlier(ops, op, [asked])
+            already, unsettled, holder = earlier(ops, op, [asked])
             if unsettled:
-                return unsettled_finding(op, "comment", unsettled)
+                return unsettled_finding(op, "comment", unsettled, holder)
             if already:
                 return {"op": op, "kind": "comment", "status": "done", "message": "Already posted.", "url": None, "drafts": [asked["id"]]}
         rec = begin(ops, save, op, snapshot_id, "comment", {"draft": draft}, resume)

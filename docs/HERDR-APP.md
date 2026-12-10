@@ -844,7 +844,8 @@ answer was lost is found on GitHub, never sent twice:
 
 A post cut off by `C-a p` carries on when Review mode opens again, except a
 step whose answer was lost and that GitHub doesn't show: that waits for
-**Submit again**. Nothing is posted when the pull request got new commits since its
+**Submit again**. A review submitted on GitHub part way counts only the comments in it as
+posted; the rest stay drafts. Nothing is posted when the pull request got new commits since its
 snapshot (the checklist offers **Post on the commit reviewed**: the comments
 stay on the lines you read) or a new target branch (open it again to review it
 against that), when you have a pending
@@ -853,8 +854,8 @@ approve or request changes on your own pull request. A comment or a request
 for changes needs a summary or a comment; an approval doesn't. A draft goes to
 GitHub once, whichever post takes it: one already posted (with the same words
 and lines) is left out, and one whose earlier post lost its answer stops the
-post (delete the draft if it's on GitHub, or finish that post with **Post
-again** or **Submit again**). A reply whose thread is gone from GitHub stops it
+post: **Finish the earlier post** (in the checklist, or the panel for a
+comment) finishes that one, or delete the draft if it's on GitHub. A reply whose thread is gone from GitHub stops it
 too (delete that draft), as does a comment or request for changes left with
 nothing to say. Posted drafts leave this Mac, unless you edited them while they
 were going out.

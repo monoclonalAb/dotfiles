@@ -36,6 +36,9 @@ const TAB = "review-mode.tab", TOUR = "review-mode.tour", PART = "review-mode.pa
 // Posting, which review-nav runs: what to post, and how it went.
 const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
 const VERDICT = { COMMENT: "commented", APPROVE: "approved", REQUEST_CHANGES: "changes requested" };
+
+// The ask that finishes the earlier post an "unsettled" one named.
+export const finishing = (posted) => ({ pr: posted.pr, snapshot: posted.earlier.snapshot, op: posted.earlier.op, kind: posted.earlier.kind, finish: true });
 // The pull request whose description you left for another tab ({ pr,
 // snapshot }, snapshot null if it wasn't in yet), so step 1 stays done when
 // you come back to it.
@@ -101,7 +104,8 @@ export function reviewSteps({ tab, files, viewed, read = false, total = null, fa
   // What the post needs from the person comes first: confirming a new head,
   // or asking again after a lost answer.
   const needed = posted?.status === "changed" ? { label: "Post on the commit reviewed", key: null, go: "accept" }
-    : ["unknown", "error", "blocked"].includes(posted?.status) ? { label: "Submit again", key: null, go: "again" } : null;
+    : ["unknown", "error", "blocked"].includes(posted?.status) ? { label: "Submit again", key: null, go: "again" }
+      : posted?.status === "unsettled" && posted.earlier ? { label: "Finish the earlier post", key: null, go: "earlier" } : null;
   const action = needed ?? (guide && parts && at + 1 < parts ? { label: "Next part", key: null, go: "next-part" }
     : !guide && files && !allRead && next ? (tab === "files" ? { label: "Next file", key: null, go: "next" } : { label: "Start with the files", key: "↵", go: "files" })
       : !guide && allRead && parts && !walked ? { label: "Walk the tour", key: null, go: "guide" }
@@ -173,6 +177,7 @@ export default class ReviewSide extends View {
       else if (action.go === "form") openOverlay({ mod: "review-page", kind: "dialog", width: 640, height: 560, props: { part: "submit", event: "COMMENT" } });
       else if (action.go === "accept") setShared(POST_ASK, { ...posted, accept_head: posted.head, nonce: again });
       else if (action.go === "again") setShared(POST_ASK, { ...posted, nonce: again });
+      else if (action.go === "earlier") setShared(POST_ASK, { ...finishing(posted), nonce: again });
       else if (action.go === "next-part") {
         const index = (part?.index ?? 0) + 1;
         const seen = part?.seen ?? [];

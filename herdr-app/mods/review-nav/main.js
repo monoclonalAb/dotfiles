@@ -595,12 +595,14 @@ export default class ReviewNav extends View {
   // a restart.
   post(ask, resume, cx) {
     const request = `${Date.now()}-${Math.random()}`;
-    const keep = { pr: ask.pr, snapshot: ask.snapshot, op: ask.op, kind: ask.kind, event: ask.event, body: ask.body, drafts: ask.drafts, draft: ask.draft, accept_head: ask.accept_head ?? null };
+    const keep = { pr: ask.pr, snapshot: ask.snapshot, op: ask.op, kind: ask.kind, event: ask.event, body: ask.body, drafts: ask.drafts, draft: ask.draft, accept_head: ask.accept_head ?? null, finish: !!ask.finish };
     setShared(POSTED, { ...keep, status: "posting", request });
-    const args = ask.kind === "review"
-      // --x=value: a summary like "---" is not an option.
-      ? ["submit", ask.pr, ask.snapshot, "--op", ask.op, "--event", ask.event, `--body=${ask.body ?? ""}`, `--drafts=${JSON.stringify(ask.drafts ?? [])}`]
-      : ["post", ask.pr, ask.snapshot, "--op", ask.op, `--draft=${JSON.stringify(ask.draft)}`];
+    // A post being finished needs only its id: review-analyse has the rest.
+    // --x=value: a summary like "---" is not an option.
+    const args = ask.finish ? [ask.kind === "review" ? "submit" : "post", ask.pr, ask.snapshot, "--op", ask.op]
+      : ask.kind === "review"
+        ? ["submit", ask.pr, ask.snapshot, "--op", ask.op, "--event", ask.event, `--body=${ask.body ?? ""}`, `--drafts=${JSON.stringify(ask.drafts ?? [])}`]
+        : ["post", ask.pr, ask.snapshot, "--op", ask.op, `--draft=${JSON.stringify(ask.draft)}`];
     if (ask.accept_head) args.push("--accept-head", ask.accept_head);
     if (resume) args.push("--resume");
     cx.spawn(async (cx) => {
