@@ -101,7 +101,7 @@ export function reviewSteps({ tab, files, viewed, read = false, total = null, fa
   // What the post needs from the person comes first: confirming a new head,
   // or asking again after a lost answer.
   const needed = posted?.status === "changed" ? { label: "Post on the commit reviewed", key: null, go: "accept" }
-    : posted?.status === "unknown" || posted?.status === "error" ? { label: "Submit again", key: null, go: "again" } : null;
+    : ["unknown", "error", "blocked", "unsettled"].includes(posted?.status) ? { label: "Submit again", key: null, go: "again" } : null;
   const action = needed ?? (guide && parts && at + 1 < parts ? { label: "Next part", key: null, go: "next-part" }
     : !guide && files && !allRead && next ? (tab === "files" ? { label: "Next file", key: null, go: "next" } : { label: "Start with the files", key: "↵", go: "files" })
       : !guide && allRead && parts && !walked ? { label: "Walk the tour", key: null, go: "guide" }

@@ -847,6 +847,9 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(sorted(answer["drafts"]), ["d-old", "d-range", "d-reply"], "all three are on GitHub now")
         bodies = [c["body"] for r in self.mine() for c in r["comments"]]
         self.assertEqual(sum("d-range -->" in b for b in bodies), 1)
+        again = self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c3", "--draft", json.dumps(self.RANGE)))
+        self.assertEqual((again["status"], again["drafts"]), ("done", ["d-range"]))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1, "Comment now again: nothing new")
         # The same draft edited since is a new comment.
         edited = {**self.RANGE, "body": "These three lines, again"}
         self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-e", "--draft", json.dumps(edited)))

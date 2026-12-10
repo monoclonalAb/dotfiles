@@ -57,7 +57,9 @@
       nothing, when the head moved since the snapshot (status "changed": ask
       again with --accept-head to post on the commit reviewed) or the target
       branch did ("retargeted"), when you have a pending review not started here ("blocked"),
-      or on approving your own pull request ("own"). With --resume, as after a
+      or on approving your own pull request ("own"). A draft another
+      operation posted (same words and lines) is left out; one whose earlier
+      post didn't finish stops it ("unsettled"). With --resume, as after a
       restart, a step whose answer was lost and which GitHub doesn't show is
       not sent again ("unknown"); asking without it does. Prints {op, status,
       message, url, head, drafts}.
@@ -810,6 +812,27 @@ def moved(pr, rec, accept_head):
     return None
 
 
+def sent(d):
+    """A draft as posted: what it says and where. Edited since, it's a new one."""
+    return json.dumps([d.get(k) for k in ("id", "path", "side", "line", "start_line", "thread", "body")])
+
+
+def earlier(ops, op, drafts):
+    """Of these drafts, those other operations posted (they are on GitHub),
+    and those another operation tried and may have posted (its answer was
+    lost, or it stopped part way)."""
+    posted, unsettled = set(), set()
+    for other_op, other in ops["ops"].items():
+        if other_op == op:
+            continue
+        theirs = list(other.get("drafts") or []) + ([other["draft"]] if other.get("draft") else [])
+        if other["phase"] in ("submitted", "posted"):
+            posted |= {sent(d) for d in theirs}
+        elif other["phase"] != "start":
+            unsettled |= {d["id"] for d in theirs}
+    return [d for d in drafts if sent(d) in posted], [d["id"] for d in drafts if d["id"] in unsettled]
+
+
 def begin(ops, save, op, snapshot_id, kind, fields, resume):
     rec = ops["ops"].get(op)
     if rec is None:
@@ -839,13 +862,20 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
             # Recovery reads a review's first 100 comments to find what landed.
             raise AnalyseError(f"a review takes at most {MAX_DRAFTS} comments at once; post the rest with another")
     with operations(owner, repo, number, link, env) as (ops, save):
-        rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts}, resume)
+        already = []
+        if op not in ops["ops"] and not resume:
+            # A draft goes to GitHub once, whichever post takes it.
+            already, unsettled = earlier(ops, op, drafts)
+            if unsettled:
+                return {"op": op, "kind": "review", "status": "unsettled", "message": f"An earlier post of {', '.join(unsettled)} didn't finish. Finish it (Post again or Submit again) first."}
+            drafts = [d for d in drafts if d not in already]
+        rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts, "already": [d["id"] for d in already]}, resume)
 
         def note(**changes):
             rec.update(changes)
             save()
 
-        done = lambda: finding(op, rec, "done", "Submitted.", url=rec.get("url"), drafts=[d["id"] for d in rec["drafts"]])
+        done = lambda: finding(op, rec, "done", "Submitted.", url=rec.get("url"), drafts=[d["id"] for d in rec["drafts"]] + rec.get("already", []))
         if rec["phase"] == "submitted":
             return done()
         pr, viewer, mine = pull_request_now(owner, repo, number, env)
@@ -899,6 +929,12 @@ def post(link, snapshot_id, op, draft, accept_head, resume, env):
     if not resume:
         check_drafts([draft])
     with operations(owner, repo, number, link, env) as (ops, save):
+        if op not in ops["ops"] and not resume:
+            already, unsettled = earlier(ops, op, [draft])
+            if unsettled:
+                return {"op": op, "kind": "comment", "status": "unsettled", "message": f"An earlier post of {draft['id']} didn't finish. Finish it (Post again or Submit again) first."}
+            if already:
+                return {"op": op, "kind": "comment", "status": "done", "message": "Already posted.", "url": None, "drafts": [draft["id"]]}
         rec = begin(ops, save, op, snapshot_id, "comment", {"draft": draft}, resume)
         d = rec["draft"]
 

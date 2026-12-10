@@ -71,6 +71,14 @@ const opId = () => `op-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 // What a draft posted to GitHub needs of it.
 const sendable = (d) => ({ id: d.id, path: d.path, side: d.side, line: d.line, start_line: d.start_line ?? null, thread: d.thread ?? null, body: d.body });
+const same = (a, b) => JSON.stringify(sendable(a)) === JSON.stringify(sendable(b));
+
+// Whether a stopped post may be asked again as it was (Post again): after a
+// lost answer, an error, a pending review elsewhere or another post of the
+// draft, all of which can clear; not your own pull request, a new target or
+// a closed one, and a new head has its own confirmation.
+export const RETRYABLE = ["unknown", "error", "blocked", "unsettled"];
+export const retryable = (posted) => RETRYABLE.includes(posted?.status);
 const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once
 const PAD = 20; // the page's side margin
@@ -548,9 +556,10 @@ export default class ReviewPage extends View {
 
   // Only as they were sent: one edited meanwhile stays, with the edit.
   tidyNow(posted, link, snapshot, cx) {
-    const sent = new Map([...(posted.drafts ?? []), ...(posted.draft ? [posted.draft] : [])].map((d) => [d.id, d.body]));
+    if (this.text) this.flush(cx); // words typed a moment ago count as an edit
+    const sent = new Map([...(posted.drafts ?? []), ...(posted.draft ? [posted.draft] : [])].map((d) => [d.id, d]));
     const now = this.draftsNow(link, snapshot) ?? [];
-    const gone = new Set((posted.posted ?? []).filter((id) => now.some((d) => d.id === id && d.body === sent.get(id))));
+    const gone = new Set((posted.posted ?? []).filter((id) => now.some((d) => d.id === id && (!sent.has(id) || same(d, sent.get(id))))));
     for (const id of gone) this.save(link, snapshot, { remove: id }, cx);
     if (this.text && gone.has(this.bound?.draft)) {
       this.bound.draft = null;
@@ -827,7 +836,7 @@ export default class ReviewPage extends View {
         .when(!!this.bound?.draft && !busy && !(mine && mine.status !== "done"), (el) => el.child(button("review-comment-now", "Comment now", (cx) => this.commentNow(cx))))
         .when(mine?.status === "changed", (el) => el.child(button("review-comment-anyway", "Post on the commit reviewed",
           () => setShared(POST_ASK, { ...mine, accept_head: mine.head, nonce: opId() }))))
-        .when(mine?.status === "unknown" || mine?.status === "error", (el) => el.child(button("review-comment-again", "Post again",
+        .when(retryable(mine), (el) => el.child(button("review-comment-again", "Post again",
           () => setShared(POST_ASK, { ...mine, nonce: opId() }))))
         .when(!!this.bound?.draft, (el) => el.child(button("review-comment-discard", "Delete draft", (cx) => this.discard(cx))))
         .child(button("review-comment-close", "Close", (cx) => this.closePanel(cx))))
