@@ -837,11 +837,12 @@ line each is on in Files: **Bug** (red), **Likely bug** (orange) or **Minor**
 (grey), and the file list counts each file's open ones; one on a line the diff
 doesn't show sits at the top of its file. A click opens the
 finding in the panel: what goes wrong and when, a suggested fix, **Comment on
-this line** (a draft on it) and **Mark invalid**. After a push, the new
+this line** (a draft on it; not for one outside the diff, which GitHub
+wouldn't take) and **Mark invalid**. After a push, the new
 snapshot keeps the last one's findings it can still place: one whose line's
 words are still there stays open on that line, wherever it moved; one whose
-line changed shows at the top of the file as "its line changed" and is never
-taken as fixed. Marks are the pull request's, so a finding marked invalid stays
+line changed, or whose file the pull request no longer changes or Files can't
+show, goes stale ("its line changed") and is never taken as fixed. Marks are the pull request's, so a finding marked invalid stays
 so after a push. Example: `total()` skips the first price; the tour finds it
 on line 9; you push a fix to `lastItem()` on line 4: `total`'s finding stays
 open on line 9, and `lastItem`'s shows as changed.

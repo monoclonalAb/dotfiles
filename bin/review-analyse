@@ -590,6 +590,8 @@ def head_lines(repo_path, head, path, env):
         return None
     # Lines as git counts them: only a newline ends one.
     text = result.stdout.decode("utf-8", "replace")
+    if not text:
+        return []
     return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
 
 
@@ -664,10 +666,10 @@ def carry(link, snapshot_id, findings, env):
         # The whole line, not just the words kept for showing.
         want = f.get("hash") or line_hash(f.get("text") or "")
         at = [i + 1 for i, line in enumerate(now or []) if line.strip() and line_hash(line) == want]
-        if at:
+        if at and f["path"] in entries:  # else Files doesn't show its file now
             line = min(at, key=lambda n: (abs(n - f["line"]), n))
             if f["path"] not in shown:
-                shown[f["path"]] = diff_lines(repo_path, merge_base, head, entries[f["path"]], env) if f["path"] in entries else set()
+                shown[f["path"]] = diff_lines(repo_path, merge_base, head, entries[f["path"]], env)
             out.append({**f, "status": "open", "line": line, "in_diff": line in shown[f["path"]]})
         else:
             out.append({**f, "status": "stale"})

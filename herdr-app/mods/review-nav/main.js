@@ -393,10 +393,12 @@ export async function saveViewed(disk, home, link, snapshot, path, on) {
   }
 }
 
-// Saves a snapshot's findings, as saveViewed saves a tick.
-export async function saveFindings(disk, home, link, snapshot, findings, at) {
+// Saves a snapshot's findings, as saveViewed saves a tick, while `current()`
+// says they are still the ones to keep.
+export async function saveFindings(disk, home, link, snapshot, findings, at, current = () => true) {
   const file = statePath(home, link);
   for (let attempt = 0; ; attempt++) {
+    if (!current()) return;
     const before = await disk.read(file);
     const after = withFindings(before, link, snapshot, findings, at);
     if (utf8Bytes(after) > MAX_STATE) throw new Error("the review's state file would pass 1 MiB; findings not kept");
@@ -708,7 +710,7 @@ export default class ReviewNav extends View {
         if (shared(FINDINGS)?.request !== request) return;
         let error = null;
         try {
-          await saveFindings({ read: readTextFile, write: writeTextFile }, home(), url, snapshot, all, Date.now());
+          await saveFindings({ read: readTextFile, write: writeTextFile }, home(), url, snapshot, all, Date.now(), () => shared(FINDINGS)?.request === request);
         } catch (e) {
           error = String(e?.message ?? e).split("\n")[0]; // still shown, just not kept for the next push
         }
@@ -918,13 +920,22 @@ export default class ReviewNav extends View {
         .child(div().flex_none().font_semibold().text_color(tone).child(CHIPS[p.chip])));
   }
 
+  // What the Files list says above the files: an error, the snapshot coming,
+  // or findings that couldn't be kept for the next push.
+  filesStatus() {
+    const snap = shared(SNAPSHOT);
+    const found = shared(FINDINGS);
+    const unkept = found?.pr === snap?.pr && found?.snapshot === snap?.snapshot ? found.error : null;
+    return this.error ?? (snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error : unkept ?? null);
+  }
+
   renderFiles(t) {
     const snap = shared(SNAPSHOT);
     const files = this.snapshotFiles();
     const v = shared(VIEWED);
     const viewed = new Set(v && snap?.status === "ready" && v.snapshot === snap.snapshot && v.pr === snap.pr ? v.paths : []);
     const at = shared(FILE)?.path;
-    const status = this.error ?? (snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error : null);
+    const status = this.filesStatus();
     const found = shared(FINDINGS);
     const findings = found?.pr === snap?.pr && found?.snapshot === snap?.snapshot ? found.findings ?? [] : [];
     const marks = shared(MARKS)?.pr === snap?.pr ? shared(MARKS).marks : {};

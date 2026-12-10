@@ -943,6 +943,12 @@ export default class ReviewPage extends View {
       .child(div().text_size(11).text_color(tone).child(status));
   }
 
+  // Whether a finding's line takes a comment: GitHub takes them only on lines
+  // the diff shows.
+  commentable(f) {
+    return f?.status === "open" && f.in_diff !== false;
+  }
+
   // A finding's panel: how bad, what and why, a fix, whether it still holds;
   // Mark invalid, or a comment on its line.
   renderFinding(t, subject, f, marks) {
@@ -966,7 +972,7 @@ export default class ReviewPage extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(f.title))
         .when(f.status === "stale", (el) => el.child(tag("Its line changed", t.dim)))
         .when(invalid, (el) => el.child(tag("Invalid", t.dim)))
-        .when(f.status === "open", (el) => el.child(button("review-finding-comment", "Comment on this line",
+        .when(this.commentable(f), (el) => el.child(button("review-finding-comment", "Comment on this line",
           (cx) => this.select({ pr: subject.pr, snapshot: subject.snapshot, path: f.path, kind: "line", side: "RIGHT", line: f.line, start_line: null }, cx))))
         .child(button("review-finding-mark", invalid ? "Not invalid" : "Mark invalid", (cx) => this.toggleMark(subject.pr, f.id, cx)))
         .child(button("review-finding-close", "Close", (cx) => this.closePanel(cx))))
