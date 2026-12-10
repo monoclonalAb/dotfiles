@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.8.0",
+  "lastChangelogVersion": "1.9.1",
   "theme": "light/dark",
   "defaultProvider": "anthropic",
   "defaultModel": "claude-opus-5-5",
@@ -36,5 +36,6 @@
   "warnings": {
     "anthropicExtraUsage": false
   },
-  "deviceId": "15624291-19f4-4639-a51e-bf9577fe8d51"
+  "deviceId": "15624291-19f4-4639-a51e-bf9577fe8d51",
+  "radiusIntroShown": true
 }
