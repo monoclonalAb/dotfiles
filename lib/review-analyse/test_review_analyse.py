@@ -800,6 +800,45 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(self.finished(self.run_command(*reply))["status"], "done")
         self.assertEqual([c["thread"] for r in self.mine() for c in r["comments"]], [None, "PRRT_1"])
 
+    def test_a_submit_that_never_reached_github_is_not_sent_again_on_resume(self):
+        self.github(drop="submitPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        self.assertEqual(self.finished(self.submit("--resume"))["status"], "unknown")
+        self.assertEqual(([r["state"] for r in self.mine()], self.requests().count("submitPullRequestReview")), (["PENDING"], 1))
+        self.assertEqual(self.finished(self.submit())["status"], "done", "a click does")
+        self.assertEqual([r["state"] for r in self.mine()], ["CHANGES_REQUESTED"])
+
+    def test_a_review_with_more_drafts_than_can_be_checked_is_refused(self):
+        self.github()
+        many = [{**self.OLD_LINE, "id": f"d{i}", "line": i + 1} for i in range(100)]
+        result = self.submit(drafts=many)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("at most 99", result.stderr.decode())
+        self.assertEqual(self.requests(), [])
+
+    def test_a_new_target_branch_is_not_something_to_confirm(self):
+        self.github()
+        hub = self.hub()
+        hub["pr"]["base"] = "release"
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        answer = self.finished(self.submit("--accept-head", "a" * 40))
+        self.assertEqual(answer["status"], "retargeted")
+        self.assertEqual(self.mine(), [])
+
+    def test_the_same_operation_under_another_spelling_of_the_link_keeps_its_record(self):
+        self.github(drop="addPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        shouting = ["submit", LINK.replace("example/app", "Example/App"), self.SNAP, "--op", "op-1", "--resume"]
+        self.assertEqual(self.finished(self.run_command(*shouting))["status"], "unknown")
+        ops = json.loads((self.home / ".local/state/herdr-review/example/app/7.ops.json").read_text())
+        self.assertIn("op-1", ops["ops"])
+
+    def test_a_summary_that_starts_with_dashes_is_a_summary(self):
+        self.github()
+        result = self.run_command("submit", LINK, self.SNAP, "--op", "op-1", "--event", "COMMENT", "--body=---\n\n**Needs work**", "--drafts=[]")
+        self.assertEqual(json.loads(result.stdout)["status"], "done", result.stderr.decode())
+        self.assertTrue(self.mine()[0]["body"].startswith("---"))
+
     def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
         self.github()
         for bad in ([{"id": "x", "body": ""}], [{"id": "x", "body": "b", "path": "a", "side": "UP", "line": 3}],
