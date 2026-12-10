@@ -583,6 +583,38 @@ class ReviewAnalyse(unittest.TestCase):
                          [("Target", "open", 2), ("Long", "stale", 3), ("Long, kept", "open", 4)])
         self.assertEqual([f["in_diff"] for f in carried["findings"] if f["status"] == "open"], [True, True])
 
+    def test_an_empty_file_has_no_line_one(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        self.write("empty.txt", "")
+        self.write("a.txt", "one\nTWO\nthree\n")
+        head = self.commit("an empty file")
+        self.publish(head, base)
+        snapshot, _ = self.answer("snapshot", LINK)
+        reply = json.loads(self.reply(["H1"]))
+        reply["findings"] = [{"severity": "red", "file": "empty.txt", "line": 1, "title": "Nothing here"}]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, snapshot["snapshot"])
+        self.assertEqual((tour["findings"], tour["findings_dropped"]), ([], 1))
+
+    def test_a_finding_whose_file_isnt_shown_any_more_goes_stale(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        self.write("a.txt", "one\nTWO\nthree\n")
+        self.write("big.txt", "start\n")
+        first = self.commit("first")
+        self.publish(first, base)
+        findings = [{"id": "Fa", "path": "a.txt", "line": 2, "text": "TWO", "title": "a"},
+                    {"id": "Fb", "path": "big.txt", "line": 1, "text": "start", "title": "b"}]
+        # a.txt goes back to main's words; big.txt grows past what Files shows.
+        self.write("a.txt", "one\ntwo\nthree\n")
+        self.write("big.txt", "start\n" + "".join(f"{i}\n" for i in range(20001)))
+        pushed = self.commit("pushed")
+        self.publish(pushed, base)
+        new, _ = self.answer("snapshot", LINK)
+        carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(findings))
+        self.assertEqual([(f["id"], f["status"]) for f in carried["findings"]], [("Fa", "stale"), ("Fb", "stale")])
+
     def test_the_agent_has_no_tools_and_no_github_login(self):
         snap = self.snapshot_of_feature()
         self.fake_pi(reply=self.reply(["H1", "H2", "H3", "H4"]))
