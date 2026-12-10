@@ -327,7 +327,7 @@ Rules:
 - [x] Step 2 (#48)
 - [x] Step 3 (#50)
 - [x] Step 4 (#76; gate passed)
-- [ ] Step 9
+- [x] Step 9 (#81)
 - [ ] Step 10
 - [ ] Step 5
 - [x] Step 6 (#80; no gate needed)
@@ -358,6 +358,12 @@ Rules:
   reply's findings are kept with the tour for step 5, not shown. Proposed.
 - **Where the tour shows:** the overview above the description; a Guide tab
   after Files, in the checklist's order. Proposed.
+- **Posting (step 10):** your login posts; `review-nav` runs each post once
+  per confirmation; a restart resumes with `--resume`, which never sends again
+  a step whose answer was lost and that GitHub doesn't show. Replies join the
+  pending review, so a review goes out whole. Sandbox checks use your login on
+  `monoclonal-bot`'s PR #1 (the bot's token isn't in this Mac's Keychain), and
+  its branch got more lines from your login. Proposed.
 - **Comments (step 9):** a thread or draft is one line under its diff line (a
   list's rows can't hold their own buttons); a click opens a panel under the
   diff with the thread and the draft's box. Shift and a click make a range,
