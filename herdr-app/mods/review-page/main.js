@@ -74,10 +74,11 @@ const sendable = (d) => ({ id: d.id, path: d.path, side: d.side, line: d.line, s
 const same = (a, b) => JSON.stringify(sendable(a)) === JSON.stringify(sendable(b));
 
 // Whether a stopped post may be asked again as it was (Post again): after a
-// lost answer, an error, a pending review elsewhere or another post of the
-// draft, all of which can clear; not your own pull request, a new target or
-// a closed one, and a new head has its own confirmation.
-export const RETRYABLE = ["unknown", "error", "blocked", "unsettled"];
+// lost answer, an error or a pending review elsewhere, which can clear. Not
+// when a draft must go first (another post of it unsettled, its thread gone,
+// nothing left to say), on your own pull request, a new target or a closed
+// one; a new head has its own confirmation.
+export const RETRYABLE = ["unknown", "error", "blocked"];
 export const retryable = (posted) => RETRYABLE.includes(posted?.status);
 const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once

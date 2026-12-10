@@ -59,7 +59,9 @@
       branch did ("retargeted"), when you have a pending review not started here ("blocked"),
       or on approving your own pull request ("own"). A draft another
       operation posted (same words and lines) is left out; one whose earlier
-      post didn't finish stops it ("unsettled"). With --resume, as after a
+      post didn't finish stops it ("unsettled"), as does a reply whose thread
+      is gone ("gone") or a verdict left with nothing to say ("empty"). With
+      --resume, as after a
       restart, a step whose answer was lost and which GitHub doesn't show is
       not sent again ("unknown"); asking without it does. Prints {op, status,
       message, url, head, drafts}.
@@ -725,10 +727,12 @@ ADD_REPLY = """mutation($input: AddPullRequestReviewThreadReplyInput!) {
   addPullRequestReviewThreadReply(input: $input) { comment { id url } } }"""
 SUBMIT = """mutation($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { id url } } }"""
+THERE = """query ThreadsThere($ids: [ID!]!) { nodes(ids: $ids) { id } }"""
 
 
-def graphql(query, variables, env, timeout=60):
-    """One GraphQL request through gh, its JSON on stdin; GitHub's errors raise."""
+def graphql(query, variables, env, timeout=60, missing_ok=False):
+    """One GraphQL request through gh, its JSON on stdin; GitHub's errors raise
+    (with missing_ok, not one saying a node isn't found: it comes back null)."""
     try:
         result = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=json.dumps({"query": query, "variables": variables}).encode(),
                                 capture_output=True, env=env, timeout=timeout)
@@ -739,6 +743,8 @@ def graphql(query, variables, env, timeout=60):
     except ValueError:
         data = None
     if isinstance(data, dict) and data.get("errors"):
+        if missing_ok and isinstance(data.get("data"), dict) and all(e.get("type") == "NOT_FOUND" for e in data["errors"]):
+            return data["data"]
         raise AnalyseError("GitHub: " + "; ".join(e.get("message", "?") for e in data["errors"]))
     if result.returncode != 0 or not isinstance(data, dict) or "data" not in data:
         raise AnalyseError((result.stderr.decode("utf-8", "replace").strip() or f"gh exited {result.returncode}").splitlines()[-1])
@@ -812,7 +818,7 @@ def moved(pr, rec, accept_head):
     return None
 
 
-def sent(d):
+def fingerprint(d):
     """A draft as posted: what it says and where. Edited since, it's a new one."""
     return json.dumps([d.get(k) for k in ("id", "path", "side", "line", "start_line", "thread", "body")])
 
@@ -827,10 +833,32 @@ def earlier(ops, op, drafts):
             continue
         theirs = list(other.get("drafts") or []) + ([other["draft"]] if other.get("draft") else [])
         if other["phase"] in ("submitted", "posted"):
-            posted |= {sent(d) for d in theirs}
+            posted |= {fingerprint(d) for d in theirs}
         elif other["phase"] != "start":
             unsettled |= {d["id"] for d in theirs}
-    return [d for d in drafts if sent(d) in posted], [d["id"] for d in drafts if d["id"] in unsettled]
+    return [d for d in drafts if fingerprint(d) in posted], [d for d in drafts if d["id"] in unsettled]
+
+
+def where(d):
+    """Where a draft is, as the person sees it."""
+    if d.get("thread"):
+        return f"your reply on {d['path']}" if d.get("path") else "your reply"
+    return f"{d['path']}:{d['start_line']}-{d['line']}" if d.get("start_line") else f"{d['path']}:{d['line']}"
+
+
+def unsettled_finding(op, kind, drafts):
+    return {"op": op, "kind": kind, "status": "unsettled", "message":
+            f"An earlier post of {', '.join(map(where, drafts))} lost its answer or stopped part way. If it's on GitHub, "
+            "delete the draft here; if not, finish that post with Post again or Submit again. Then try this again."}
+
+
+def gone_threads(drafts, env):
+    """The reply drafts whose thread is no longer on GitHub."""
+    replies = [d for d in drafts if d.get("thread")]
+    if not replies:
+        return []
+    found = graphql(THERE, {"ids": [d["thread"] for d in replies]}, env, missing_ok=True)["nodes"]
+    return [d for d, node in zip(replies, found) if not node]
 
 
 def begin(ops, save, op, snapshot_id, kind, fields, resume):
@@ -862,14 +890,27 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
             # Recovery reads a review's first 100 comments to find what landed.
             raise AnalyseError(f"a review takes at most {MAX_DRAFTS} comments at once; post the rest with another")
     with operations(owner, repo, number, link, env) as (ops, save):
-        already = []
-        if op not in ops["ops"] and not resume:
-            # A draft goes to GitHub once, whichever post takes it.
+        rec = ops["ops"].get(op)
+        if not resume and (rec is None or rec["phase"] == "start"):
+            # Nothing of it is out yet. A draft goes to GitHub once, whichever
+            # post takes it.
+            if rec is not None:
+                begin(ops, save, op, snapshot_id, "review", {}, resume)  # the same operation?
+                event, body, drafts = rec["event"], rec["body"], rec.get("asked", rec["drafts"])
             already, unsettled = earlier(ops, op, drafts)
             if unsettled:
-                return {"op": op, "kind": "review", "status": "unsettled", "message": f"An earlier post of {', '.join(unsettled)} didn't finish. Finish it (Post again or Submit again) first."}
-            drafts = [d for d in drafts if d not in already]
-        rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts, "already": [d["id"] for d in already]}, resume)
+                return unsettled_finding(op, "review", unsettled)
+            left = [d for d in drafts if d not in already]
+            if event != "APPROVE" and not left and not (body or "").strip():
+                return {"op": op, "kind": "review", "status": "empty", "message": "Its comments are on GitHub already and it has no summary: write one, or approve."}
+            fields = {"event": event, "body": body, "drafts": left, "asked": drafts, "already": [d["id"] for d in already]}
+            if rec is None:
+                rec = begin(ops, save, op, snapshot_id, "review", fields, resume)
+            else:
+                rec.update(fields)
+                save()
+        else:
+            rec = begin(ops, save, op, snapshot_id, "review", {"event": event, "body": body, "drafts": drafts}, resume)
 
         def note(**changes):
             rec.update(changes)
@@ -894,6 +935,9 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
         if pending is None:
             if resume and rec["phase"] != "start":
                 return finding(op, rec, "unknown", "The last attempt's answer was lost and GitHub shows no review from it. Submit again to try once more.")
+            gone = gone_threads(rec["drafts"], env)
+            if gone:
+                return finding(op, rec, "gone", f"The thread of {', '.join(map(where, gone))} is gone from GitHub: delete that draft and submit again.")
             note(phase="creating")
             threads = [{"path": d["path"], "line": d["line"], "side": d["side"], "body": marked(d["body"], op, d["id"]),
                         **({"startLine": d["start_line"], "startSide": d["side"]} if d.get("start_line") else {})}
@@ -915,8 +959,8 @@ def submit(link, snapshot_id, op, event, body, drafts, accept_head, resume, env)
         if resume and rec["phase"] == "submitting":
             return finding(op, rec, "unknown", "The last attempt to submit lost its answer and the review is still pending on GitHub. Submit again to try once more.")
         note(phase="submitting")
-        sent = graphql(SUBMIT, {"input": {"pullRequestReviewId": pending["id"], "event": rec["event"], "body": marked(rec["body"] or "", op)}}, env)
-        note(phase="submitted", url=sent["submitPullRequestReview"]["pullRequestReview"]["url"])
+        out = graphql(SUBMIT, {"input": {"pullRequestReviewId": pending["id"], "event": rec["event"], "body": marked(rec["body"] or "", op)}}, env)
+        note(phase="submitted", url=out["submitPullRequestReview"]["pullRequestReview"]["url"])
         return done()
 
 
@@ -929,12 +973,14 @@ def post(link, snapshot_id, op, draft, accept_head, resume, env):
     if not resume:
         check_drafts([draft])
     with operations(owner, repo, number, link, env) as (ops, save):
-        if op not in ops["ops"] and not resume:
-            already, unsettled = earlier(ops, op, [draft])
+        rec = ops["ops"].get(op)
+        if not resume and (rec is None or rec["phase"] == "start"):
+            asked = draft if rec is None else begin(ops, save, op, snapshot_id, "comment", {}, resume)["draft"]
+            already, unsettled = earlier(ops, op, [asked])
             if unsettled:
-                return {"op": op, "kind": "comment", "status": "unsettled", "message": f"An earlier post of {draft['id']} didn't finish. Finish it (Post again or Submit again) first."}
+                return unsettled_finding(op, "comment", unsettled)
             if already:
-                return {"op": op, "kind": "comment", "status": "done", "message": "Already posted.", "url": None, "drafts": [draft["id"]]}
+                return {"op": op, "kind": "comment", "status": "done", "message": "Already posted.", "url": None, "drafts": [asked["id"]]}
         rec = begin(ops, save, op, snapshot_id, "comment", {"draft": draft}, resume)
         d = rec["draft"]
 
@@ -957,15 +1003,17 @@ def post(link, snapshot_id, op, draft, accept_head, resume, env):
             return finding(op, rec, stop[0], stop[1], head=pr["headRefOid"])
         if resume and rec["phase"] == "posting":
             return finding(op, rec, "unknown", "The last attempt's answer was lost and GitHub shows no such comment. Post again to try once more.")
+        if gone_threads([d], env):
+            return finding(op, rec, "gone", f"The thread of {where(d)} is gone from GitHub: delete the draft.")
         note(phase="posting")
         if d.get("thread"):
-            sent = graphql(ADD_REPLY, {"input": {"pullRequestReviewThreadId": d["thread"], "body": marked(d["body"], op, d["id"])}}, env)
-            url = sent["addPullRequestReviewThreadReply"]["comment"]["url"]
+            out = graphql(ADD_REPLY, {"input": {"pullRequestReviewThreadId": d["thread"], "body": marked(d["body"], op, d["id"])}}, env)
+            url = out["addPullRequestReviewThreadReply"]["comment"]["url"]
         else:
             thread = {"path": d["path"], "line": d["line"], "side": d["side"], "body": marked(d["body"], op, d["id"]),
                       **({"startLine": d["start_line"], "startSide": d["side"]} if d.get("start_line") else {})}
-            sent = graphql(ADD_REVIEW, {"input": {"pullRequestId": pr["id"], "commitOID": rec["head"], "event": "COMMENT", "threads": [thread]}}, env)
-            url = sent["addPullRequestReview"]["pullRequestReview"]["url"]
+            out = graphql(ADD_REVIEW, {"input": {"pullRequestId": pr["id"], "commitOID": rec["head"], "event": "COMMENT", "threads": [thread]}}, env)
+            url = out["addPullRequestReview"]["pullRequestReview"]["url"]
         note(phase="posted", url=url)
         return done()
 

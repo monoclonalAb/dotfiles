@@ -773,9 +773,12 @@ review started elsewhere (finish or discard it on GitHub first), or when you
 approve or request changes on your own pull request. A comment or a request
 for changes needs a summary or a comment; an approval doesn't. A draft goes to
 GitHub once, whichever post takes it: one already posted (with the same words
-and lines) is left out, and one whose earlier post didn't finish waits until
-that post is finished with **Post again** or **Submit again**. Posted drafts
-leave this Mac, unless you edited them while they were going out.
+and lines) is left out, and one whose earlier post lost its answer stops the
+post (delete the draft if it's on GitHub, or finish that post with **Post
+again** or **Submit again**). A reply whose thread is gone from GitHub stops it
+too (delete that draft), as does a comment or request for changes left with
+nothing to say. Posted drafts leave this Mac, unless you edited them while they
+were going out.
 
 Once the snapshot is in, [`bin/review-analyse tour`](../bin/review-analyse)
 asks an agent for its **tour**: Pi with GPT-6.2 Sol and no tools at all, so

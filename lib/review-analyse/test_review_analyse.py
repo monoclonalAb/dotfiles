@@ -711,10 +711,10 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(review["comments"][2]["thread"], "PRRT_1")
         for c, draft in zip(review["comments"], ("d-range", "d-old", "d-reply")):
             self.assertIn(f"<!-- herdr-review op-1 {draft} -->", c["body"])
-        self.assertEqual(self.requests(), ["PullRequestNow", "addPullRequestReview", "addPullRequestReviewThreadReply", "PullRequestNow", "submitPullRequestReview"])
+        self.assertEqual(self.requests(), ["PullRequestNow", "ThreadsThere", "addPullRequestReview", "addPullRequestReviewThreadReply", "PullRequestNow", "submitPullRequestReview"])
         # Asked again: nothing more goes to GitHub.
         self.assertEqual(self.finished(self.submit())["status"], "done")
-        self.assertEqual(len(self.requests()), 5)
+        self.assertEqual(len(self.requests()), 6)
 
     def test_a_lost_answer_after_creating_the_review_resumes_to_exactly_one_review(self):
         self.github(lose="addPullRequestReview")
@@ -900,6 +900,9 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(self.mine(), [])
         without = self.finished(self.submit(op="op-2", drafts=[self.RANGE, self.OLD_LINE]))
         self.assertEqual(without["status"], "done", "the other drafts aren't held up")
+        now = self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-r", "--draft", json.dumps(self.REPLY)))
+        self.assertEqual(now["status"], "gone", "nor does Comment now post it")
+        self.assertNotIn("addPullRequestReviewThreadReply", self.requests())
 
     def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
         self.github()
