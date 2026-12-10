@@ -729,7 +729,7 @@ The groups:
 so far it lists your pull requests and shows one's description with an
 overview by an agent, its diff (file by file, or as a guided tour) with its
 review threads, and checks, with a checklist of the review beside them; you
-can write draft comments, which stay on this Mac for now. It looks like the
+can write draft comments and post them with your review. It looks like the
 `eric` layout: the same frosted window, a top bar drawn like the tab bar with
 the pull request's tabs as its pills, the sidebar's card, headings and rows on
 either side, and a pane's card with a pane header in the middle. Its design is
@@ -765,8 +765,14 @@ the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
    comments and a box for your reply; typing saves it as a draft. A click on
    line 42, then Shift and a click on line 44, opens the panel on lines 42-44
    for a comment of your own. Each draft shows under its line, and the
-   checklist counts them. Nothing is sent to GitHub.
-6. 10:08: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
+   checklist counts them. Nothing is sent to GitHub yet.
+6. 10:07: `r` opens the review form on **Request changes**, `a` on
+   **Approve**, and **Submit review** in the checklist on **Comment**. It lists the drafts that
+   go with it and the commit they are on. **Submit review** posts them as one
+   review with your login, and the checklist says **Submitted**; the posted
+   drafts leave this Mac. **Comment now** in the panel posts one draft on its
+   own.
+7. 10:08: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
    folded and the panel still shows Files. Next time, `#42` is still open.
 
 The list is GitHub's pull request search, as `gh search prs --state=open
@@ -824,8 +830,40 @@ line, and Shift with a click on another line of the same hunk and side makes
 a range. What you type is a **draft**, saved in the state file a moment after
 you stop typing (and when the panel closes or the layout switches), and shown
 under its line; emptying the box or **Delete draft** removes it. Drafts belong
-to the snapshot they were written on. Posting them is a later step of the
-plan.
+to the snapshot they were written on.
+
+**Posting** goes through [`bin/review-analyse submit`](../bin/review-analyse)
+(the review form: the drafts as one review, then your verdict and summary) or
+`post` (**Comment now**: one draft at once), with your GitHub login. Only
+`review-nav` runs them, once per confirmation. Before anything goes out, each
+post is recorded in `~/.local/state/herdr-review/<owner>/<repo>/<number>.ops.json`
+and each step's phase saved before the step, and everything posted carries a
+hidden marker (`<!-- herdr-review <operation> [<draft>] -->`). So a post whose
+answer was lost is found on GitHub, never sent twice:
+
+1. 10:07: you submit; GitHub makes the pending review, but its answer is lost
+   (a dropped connection).
+2. 10:07: the checklist says what went wrong and offers **Submit again**.
+3. 10:08: you click it. `submit` finds the pending review by its marker,
+   submits it, and GitHub has exactly one review.
+
+A post cut off by `C-a p` carries on when Review mode opens again, except a
+step whose answer was lost and that GitHub doesn't show: that waits for
+**Submit again**. A review submitted on GitHub part way counts only the comments in it as
+posted; the rest stay drafts. Nothing is posted when the pull request got new commits since its
+snapshot (the checklist offers **Post on the commit reviewed**: the comments
+stay on the lines you read) or a new target branch (open it again to review it
+against that), when you have a pending
+review started elsewhere (finish or discard it on GitHub first), or when you
+approve or request changes on your own pull request. A comment or a request
+for changes needs a summary or a comment; an approval doesn't. A draft goes to
+GitHub once, whichever post takes it: one already posted (with the same words
+and lines) is left out, and one whose earlier post lost its answer stops the
+post: **Finish the earlier post** (in the checklist, or the panel for a
+comment) finishes that one, or delete the draft if it's on GitHub. A reply whose thread is gone from GitHub stops it
+too (delete that draft), as does a comment or request for changes left with
+nothing to say. Posted drafts leave this Mac, unless you edited them while they
+were going out.
 
 Once the snapshot is in, [`bin/review-analyse tour`](../bin/review-analyse)
 asks an agent for its **tour**: Pi with GPT-6.2 Sol and no tools at all, so
@@ -869,9 +907,13 @@ of them can change. A click on **Write the tour** is passed to `review-nav` as
 `review-mode.toggle`, so only `review-nav` writes Viewed ticks; `review-page`
 writes the drafts, shares them as `review-mode.drafts`, and keeps what the
 comment panel shows in `review-mode.subject`. The threads are
-`review-mode.threads`, read by `review-nav`. `review-nav`
+`review-mode.threads`, read by `review-nav`. The review form (`review-page` with
+props `{ "part": "submit", "event": ... }`, a dialog) and **Comment now** put
+what to post in `review-mode.post-ask`; `review-nav` posts it and keeps how it
+went in `review-mode.posted`. `review-nav`
 takes the keyboard when Review mode opens: `j`/`k` or the arrows move, `Enter`
-opens, and on the open pull request goes to its files; it ignores any
+opens, and on the open pull request goes to its files; `a` and `r` open the
+review form on Approve or Request changes, never posting by themselves; it ignores any
 key with Ctrl, Alt, Cmd or Shift, so chords reach their bindings. `C-a p` is
 bound only in the `layout:eric` and `layout:review` sections
 of `keys.json`, so it never goes to a third layout; `Cmd+Shift+L` still cycles
@@ -917,7 +959,10 @@ own storage, which is per mod and props.
   it larger is not written; the mod says so and keeps the change on screen.
 
 The file is your review work and lives outside this repository. Deleting it
-forgets that pull request's Viewed ticks, marks and drafts.
+forgets that pull request's Viewed ticks, marks and drafts. Drafts posted to
+GitHub leave it. The posting records beside it (`<number>.ops.json`, written
+only by `review-analyse`) are what lets a cut-off post finish without posting
+twice; delete them only when no post is under way.
 
 ## After a reboot
 

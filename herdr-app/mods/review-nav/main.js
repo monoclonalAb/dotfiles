@@ -13,7 +13,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { appHome, checking, exec, home, layoutOptions, props, readTextFile, settings, setShared, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, exec, home, layoutOptions, openOverlay, props, readTextFile, settings, setShared, shared, theme, window, writeTextFile } from "herdr";
 
 // The eric layout's look, as its sidebar (spaces-tree) draws it: this column
 // is a frosted chrome card like the sidebar, with its headings, counts and
@@ -73,6 +73,14 @@ export const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review
 // what the middle column's comment panel shows (review-page's).
 export const THREADS = "review-mode.threads", SUBJECT = "review-mode.subject";
 const THREADS_TIMEOUT = 120000;
+// Posting (bin/review-analyse submit and post): what the form or Comment now
+// asks for ({ pr, snapshot, op, kind: "review" | "comment", event, body,
+// drafts | draft, accept_head, nonce }), and how the post went (the same,
+// with status "posting" | "done" | "changed" | "retargeted" | "blocked" |
+// "own" | "closed" | "unknown" | "error", message, url, head, and the ids of
+// the drafts posted). Only this mod posts.
+export const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
+const POST_TIMEOUT = 180000;
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
 // The agent has 5 minutes; review-analyse also reads the diff, or waits for
 // a tour of the same snapshot already being written.
@@ -252,13 +260,13 @@ export function keptList(stored) {
 }
 
 // The key's move through the list (1 or -1), "open", "back" (Esc, to the
-// list from the Files view), "viewed" (v), or null for any key the list leaves
-// alone: everything with Ctrl, Alt, Cmd or Shift, so chords like C-a p reach
+// list from the Files view), "viewed" (v), "approve" (a) or "changes" (r),
+// which only open the review form, or null for any key the list leaves alone: everything with Ctrl, Alt, Cmd or Shift, so chords like C-a p reach
 // their bindings.
 export function navKey(e) {
   const m = e?.modifiers ?? {};
   if (m.control || m.alt || m.platform || m.function || m.shift) return null;
-  return { j: 1, down: 1, k: -1, up: -1, enter: "open", escape: "back", v: "viewed" }[e?.key] ?? null;
+  return { j: 1, down: 1, k: -1, up: -1, enter: "open", escape: "back", v: "viewed", a: "approve", r: "changes" }[e?.key] ?? null;
 }
 
 // Review mode's settings (review.json's options, in Settings > Look): whether
@@ -401,6 +409,7 @@ export default class ReviewNav extends View {
     this.selected = shared(OPEN)?.url ?? null;
     this.toggled = shared(TOGGLE)?.nonce ?? null; // a click from before a restart is not replayed
     this.asked = shared(ASK)?.nonce ?? null;
+    this.postAsked = shared(POST_ASK)?.nonce ?? null;
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.scroll = ScrollHandle.new();
@@ -415,6 +424,10 @@ export default class ReviewNav extends View {
     else if (open && snap?.pr === open.url && snap.status === "ready" && !(shared(VIEWED)?.snapshot === snap.snapshot && shared(VIEWED)?.pr === open.url)) this.readViewed(open.url, snap.snapshot, cx);
     // A tour still being written is asked for again (review-analyse waits for
     // the one already running), and one never asked for as the settings say.
+    // A post a layout switch cut off carries on, never sending again what
+    // lost its answer (review-analyse's --resume).
+    const posted = shared(POSTED);
+    if (posted?.status === "posting") this.post(posted, true, cx);
     // Threads still loading, or never asked for, are read again.
     const said = shared(THREADS);
     if (open && snap?.pr === open.url && snap.status === "ready" && !(said?.pr === open.url && said.snapshot === snap.snapshot && said.status !== "loading")) this.threads(open.url, snap.snapshot, cx);
@@ -578,6 +591,42 @@ export default class ReviewNav extends View {
     });
   }
 
+  // Posts a review or one draft, as the person confirmed it; `resume` after
+  // a restart.
+  post(ask, resume, cx) {
+    const request = `${Date.now()}-${Math.random()}`;
+    const keep = { pr: ask.pr, snapshot: ask.snapshot, op: ask.op, kind: ask.kind, event: ask.event, body: ask.body, drafts: ask.drafts, draft: ask.draft, accept_head: ask.accept_head ?? null, finish: !!ask.finish };
+    setShared(POSTED, { ...keep, status: "posting", request });
+    // A post being finished needs only its id: review-analyse has the rest.
+    // --x=value: a summary like "---" is not an option.
+    const args = ask.finish ? [ask.kind === "review" ? "submit" : "post", ask.pr, ask.snapshot, "--op", ask.op]
+      : ask.kind === "review"
+        ? ["submit", ask.pr, ask.snapshot, "--op", ask.op, "--event", ask.event, `--body=${ask.body ?? ""}`, `--drafts=${JSON.stringify(ask.drafts ?? [])}`]
+        : ["post", ask.pr, ask.snapshot, "--op", ask.op, `--draft=${JSON.stringify(ask.draft)}`];
+    if (ask.accept_head) args.push("--accept-head", ask.accept_head);
+    if (resume) args.push("--resume");
+    cx.spawn(async (cx) => {
+      let next;
+      try {
+        // What was sent stays in drafts/draft; what GitHub has, in posted.
+        const { drafts: posted, ...told } = answer(await analyse(args, POST_TIMEOUT));
+        next = { ...keep, ...told, posted: posted ?? [] };
+      } catch (e) {
+        next = { ...keep, status: "error", message: String(e?.message ?? e).split("\n")[0] };
+      }
+      if (shared(POSTED)?.request === request) setShared(POSTED, next);
+      cx.notify();
+    });
+  }
+
+  // Opens the review form (review-page's { part: "submit" }) on a pull
+  // request whose snapshot is in.
+  openForm(event) {
+    const open = shared(OPEN), snap = shared(SNAPSHOT);
+    if (!open || snap?.status !== "ready" || snap.pr !== open.url) return;
+    openOverlay({ mod: "review-page", kind: "dialog", width: 640, height: 560, props: { part: "submit", event } });
+  }
+
   // Asks for the tour now, or, when tours are written on a click, marks it
   // "off" until Write the tour asks (ASK).
   tourOrWait(url, snapshot, asked, cx) {
@@ -681,6 +730,10 @@ export default class ReviewNav extends View {
   key(e, cx) {
     const step = navKey(e);
     if (step === null) return;
+    if (step === "approve" || step === "changes") {
+      this.openForm(step === "approve" ? "APPROVE" : "REQUEST_CHANGES");
+      return;
+    }
     if (this.inFiles()) {
       if (step === "back") setShared(TAB, "description");
       else if (step === "viewed") this.tick(shared(FILE)?.path, cx);
@@ -713,6 +766,12 @@ export default class ReviewNav extends View {
     const subject = shared(SUBJECT) ?? null;
     if (this.subject && !subject) cx.timer.after(0, () => this.handle.focus());
     this.subject = subject;
+    // A review or a draft to post, from the form or the comment panel.
+    const posting = shared(POST_ASK);
+    if (posting && posting.nonce !== this.postAsked) {
+      this.postAsked = posting.nonce;
+      if (shared(POSTED)?.status !== "posting" || shared(POSTED)?.op === posting.op) this.post(posting, false, cx);
+    }
     // Write the tour, clicked in the middle column.
     const ask = shared(ASK);
     if (ask && ask.nonce !== this.asked) {

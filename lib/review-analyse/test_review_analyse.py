@@ -32,6 +32,8 @@ if state.get("fail"):
 if sys.argv[1:3] == ["pr", "view"]:
     print(json.dumps(state["pr"]))
     sys.exit(0)
+if sys.argv[1:3] == ["api", "graphql"] and "--input" in sys.argv:
+    exec(open(os.path.join(home, "github.py")).read())
 if sys.argv[1:3] == ["api", "graphql"]:
     after = next((a[len("after="):] for a in sys.argv if a.startswith("after=")), "")
     print(json.dumps(state["graphql"][after]))
@@ -60,6 +62,92 @@ if plan.get("error"):
     message["errorMessage"] = plan["error"]
 print(json.dumps({"type": "session"}))
 print(json.dumps({"type": "message_end", "message": message}))
+"""
+
+
+# GitHub's reviews for `gh api graphql --input -` (run inside FAKE_GH): the
+# pull request, the reviews and their comments in gh.json's "github", with
+# GitHub's rules (one pending review per person, no approving your own pull
+# request, only a pending review submits). "lose" names a mutation whose
+# answer is lost after GitHub made it; "drop" one that fails before; "push"
+# moves the head after the named mutation; "slow" takes 1.5 s over the named
+# request, before reading GitHub's state. Each request's name goes to
+# github.log.
+FAKE_GITHUB = """
+request = json.load(sys.stdin)
+query, variables = request["query"], request.get("variables") or {}
+hub = state["github"]
+pr, me, reviews = hub["pr"], hub["viewer"], hub["reviews"]
+name = next((n for n in ("addPullRequestReviewThreadReply", "submitPullRequestReview", "addPullRequestReview", "ThreadsThere") if n + "(" in query), "PullRequestNow")
+with open(os.path.join(home, "github.log"), "a") as log:
+    log.write(name + "\\n")
+def answer(data):
+    if hub.get("push") == name:
+        pr["head"] = hub.pop("push_to")
+        hub["push"] = None
+    lost = hub.get("lose") == name
+    if lost:
+        hub["lose"] = None
+    json.dump(state, open(os.path.join(home, "gh.json"), "w"))
+    if lost:
+        sys.stderr.write("Post https://api.github.com/graphql: context deadline exceeded\\n")
+        sys.exit(1)
+    print(json.dumps({"data": data}))
+    sys.exit(0)
+def refuse(message):
+    print(json.dumps({"errors": [{"message": message}]}))
+    sys.exit(1)
+if hub.get("slow") == name:
+    import time
+    time.sleep(1.5)
+if hub.get("drop") == name:
+    hub["drop"] = None
+    json.dump(state, open(os.path.join(home, "gh.json"), "w"))
+    sys.stderr.write("dial tcp: connection refused\\n")
+    sys.exit(1)
+def new_id(kind):
+    hub["next"] = hub.get("next", 0) + 1
+    return f"{kind}{hub['next']}"
+url = lambda thing: f"https://github.com/example/app/pull/7#{thing}"
+mine_pending = [r for r in reviews if r["author"] == me and r["state"] == "PENDING"]
+if name == "ThreadsThere":
+    found = [None if i in hub.get("gone", []) else {"id": i} for i in variables["ids"]]
+    if None in found:
+        print(json.dumps({"data": {"nodes": found}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]}))
+        sys.exit(1)
+    answer({"nodes": found})
+if name == "PullRequestNow":
+    seen = [r for r in reviews if r["state"] != "PENDING" or r["author"] == me]
+    answer({"viewer": {"login": me}, "repository": {"pullRequest": {
+        "id": pr["id"], "state": pr["state"], "headRefOid": pr["head"], "baseRefName": pr["base"], "author": {"login": pr["author"]},
+        "reviews": {"nodes": [{"id": r["id"], "state": r["state"], "body": r["body"], "url": url(r["id"]), "author": {"login": r["author"]},
+                               "comments": {"nodes": [{"body": c["body"], "url": url(c["id"])} for c in r["comments"]]}} for r in seen]}}}})
+given = variables["input"]
+if name == "addPullRequestReview":
+    if not given.get("event") and mine_pending:
+        refuse("User can only have one pending review per pull request")
+    if given.get("event") in ("APPROVE", "REQUEST_CHANGES") and pr["author"] == me:
+        refuse("Can not approve your own pull request")
+    r = {"id": new_id("PRR_"), "author": me, "body": given.get("body") or "", "commit": given.get("commitOID"),
+         "state": {None: "PENDING", "COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[given.get("event")],
+         "comments": [{"id": new_id("PRRC_"), "body": t["body"], "path": t["path"], "line": t["line"], "side": t["side"],
+                       "start_line": t.get("startLine"), "thread": None} for t in given.get("threads") or []]}
+    reviews.append(r)
+    answer({"addPullRequestReview": {"pullRequestReview": {"id": r["id"], "url": url(r["id"])}}})
+if name == "addPullRequestReviewThreadReply":
+    if given.get("pullRequestReviewId"):
+        r = next((r for r in mine_pending if r["id"] == given["pullRequestReviewId"]), None) or refuse("Could not resolve to a pending review")
+    else:
+        r = {"id": new_id("PRR_"), "author": me, "body": "", "commit": pr["head"], "state": "COMMENTED", "comments": []}
+        reviews.append(r)
+    c = {"id": new_id("PRRC_"), "body": given["body"], "thread": given["pullRequestReviewThreadId"]}
+    r["comments"].append(c)
+    answer({"addPullRequestReviewThreadReply": {"comment": {"id": c["id"], "url": url(c["id"])}}})
+if name == "submitPullRequestReview":
+    r = next((r for r in mine_pending if r["id"] == given["pullRequestReviewId"]), None) or refuse("Can not submit a review that is not pending")
+    r["state"] = {"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[given["event"]]
+    r["body"] = given.get("body") or r["body"]
+    answer({"submitPullRequestReview": {"pullRequestReview": {"id": r["id"], "url": url(r["id"])}}})
 """
 
 
@@ -578,6 +666,282 @@ class ReviewAnalyse(unittest.TestCase):
             query = next(a for a in call if a.startswith("query="))
             self.assertTrue(query.startswith("query=query("), "only a query")
             self.assertNotIn("mutation", query)
+
+    # Posting: reviews and comments now.
+
+    SNAP = f"{'a' * 40}:{'b' * 40}:main"
+    RANGE = {"id": "d-range", "path": "src/a.ts", "side": "RIGHT", "line": 4, "start_line": 2, "thread": None, "body": "These three lines"}
+    OLD_LINE = {"id": "d-old", "path": "src/a.ts", "side": "LEFT", "line": 7, "start_line": None, "thread": None, "body": "Why remove this?"}
+    REPLY = {"id": "d-reply", "path": "src/a.ts", "side": None, "line": None, "start_line": None, "thread": "PRRT_1", "body": "Agreed"}
+
+    def github(self, head="a" * 40, author="bot", reviews=(), **more):
+        (self.home / "github.py").write_text(FAKE_GITHUB)
+        (self.home / "gh.json").write_text(json.dumps({"github": {
+            "viewer": "eric", "pr": {"id": "PR_7", "state": "OPEN", "head": head, "base": "main", "author": author},
+            "reviews": list(reviews), **more}}))
+
+    def hub(self):
+        return json.loads((self.home / "gh.json").read_text())["github"]
+
+    def requests(self):
+        log = self.home / "github.log"
+        return log.read_text().split() if log.exists() else []
+
+    def mine(self):
+        return [r for r in self.hub()["reviews"] if r["author"] == "eric"]
+
+    def submit(self, *more, op="op-1", event="REQUEST_CHANGES", drafts=None):
+        args = ["submit", LINK, self.SNAP, "--op", op, "--event", event, "--body", "Please split this.",
+                "--drafts", json.dumps([self.RANGE, self.OLD_LINE, self.REPLY] if drafts is None else drafts), *more]
+        return self.run_command(*args)
+
+    def finished(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        return json.loads(result.stdout)
+
+    def test_a_review_posts_each_draft_once_on_the_confirmed_commit_and_submits(self):
+        self.github()
+        answer = self.finished(self.submit())
+        self.assertEqual((answer["status"], answer["drafts"]), ("done", ["d-range", "d-old", "d-reply"]))
+        [review] = self.mine()
+        self.assertEqual((review["state"], review["commit"]), ("CHANGES_REQUESTED", "a" * 40))
+        self.assertTrue(review["body"].startswith("Please split this.") and "<!-- herdr-review op-1 -->" in review["body"])
+        self.assertEqual([(c.get("path"), c.get("side"), c.get("line"), c.get("start_line"), c["thread"]) for c in review["comments"]],
+                         [("src/a.ts", "RIGHT", 4, 2, None), ("src/a.ts", "LEFT", 7, None, None), (None, None, None, None, "PRRT_1")])
+        self.assertEqual(review["comments"][2]["thread"], "PRRT_1")
+        for c, draft in zip(review["comments"], ("d-range", "d-old", "d-reply")):
+            self.assertIn(f"<!-- herdr-review op-1 {draft} -->", c["body"])
+        self.assertEqual(self.requests(), ["PullRequestNow", "ThreadsThere", "addPullRequestReview", "addPullRequestReviewThreadReply", "PullRequestNow", "submitPullRequestReview"])
+        # Asked again: nothing more goes to GitHub.
+        self.assertEqual(self.finished(self.submit())["status"], "done")
+        self.assertEqual(len(self.requests()), 6)
+
+    def test_a_lost_answer_after_creating_the_review_resumes_to_exactly_one_review(self):
+        self.github(lose="addPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        answer = self.finished(self.submit("--resume"))
+        self.assertEqual(answer["status"], "done")
+        [review] = self.mine()
+        self.assertEqual((review["state"], len(review["comments"])), ("CHANGES_REQUESTED", 3))
+        self.assertEqual(self.requests().count("addPullRequestReview"), 1)
+
+    def test_a_lost_answer_after_submitting_resumes_without_a_second_submit(self):
+        self.github(lose="submitPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        self.assertEqual(self.finished(self.submit("--resume"))["status"], "done")
+        [review] = self.mine()
+        self.assertEqual(review["state"], "CHANGES_REQUESTED")
+        self.assertEqual(self.requests().count("submitPullRequestReview"), 1)
+
+    def test_a_lost_reply_answer_is_found_and_not_posted_twice(self):
+        self.github(lose="addPullRequestReviewThreadReply")
+        self.assertEqual(self.submit().returncode, 1)
+        self.finished(self.submit("--resume"))
+        [review] = self.mine()
+        self.assertEqual([c["thread"] for c in review["comments"]].count("PRRT_1"), 1)
+
+    def test_a_request_that_never_reached_github_is_not_sent_again_until_asked(self):
+        self.github(drop="addPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        answer = self.finished(self.submit("--resume"))
+        self.assertEqual(answer["status"], "unknown")
+        self.assertEqual((self.mine(), self.requests().count("addPullRequestReview")), ([], 1), "a restart never sends it again")
+        self.assertEqual(self.finished(self.submit())["status"], "done", "asking again does")
+        self.assertEqual(len(self.mine()), 1)
+
+    def test_a_pending_review_not_started_here_stops_everything(self):
+        theirs = {"id": "PRR_0", "author": "eric", "state": "PENDING", "body": "half done in the browser", "commit": "a" * 40, "comments": []}
+        self.github(reviews=[theirs])
+        answer = self.finished(self.submit())
+        self.assertEqual(answer["status"], "blocked")
+        self.assertEqual(self.mine(), [theirs])
+        self.assertEqual(self.requests(), ["PullRequestNow"])
+
+    def test_a_push_before_posting_asks_again_and_posts_on_the_commit_reviewed(self):
+        self.github(head="c" * 40)
+        answer = self.finished(self.submit())
+        self.assertEqual((answer["status"], answer["head"]), ("changed", "c" * 40))
+        self.assertEqual(self.mine(), [])
+        answer = self.finished(self.submit("--accept-head", "c" * 40))
+        self.assertEqual(answer["status"], "done")
+        self.assertEqual(self.mine()[0]["commit"], "a" * 40)
+
+    def test_a_push_while_posting_stops_before_submitting_and_resumes_once_confirmed(self):
+        self.github(push="addPullRequestReview", push_to="d" * 40)
+        answer = self.finished(self.submit())
+        self.assertEqual(answer["status"], "changed")
+        self.assertEqual([r["state"] for r in self.mine()], ["PENDING"])
+        self.assertEqual(self.finished(self.submit("--accept-head", "d" * 40, "--resume"))["status"], "done")
+        self.assertEqual([r["state"] for r in self.mine()], ["CHANGES_REQUESTED"])
+        self.assertEqual(self.requests().count("addPullRequestReview"), 1)
+
+    def test_your_own_pull_request_takes_comments_but_not_approval(self):
+        self.github(author="eric")
+        self.assertEqual(self.finished(self.submit(event="APPROVE"))["status"], "own")
+        self.assertEqual(self.mine(), [])
+        self.assertEqual(self.finished(self.submit(op="op-2", event="COMMENT"))["status"], "done")
+
+    def test_two_submits_of_one_review_at_once_make_one_review(self):
+        # Each asks GitHub slowly, so without taking turns both would see no
+        # review yet and both would make one.
+        self.github(slow="PullRequestNow")
+        runs = [subprocess.Popen([str(COMMAND), "submit", LINK, self.SNAP, "--op", "op-1", "--event", "APPROVE", "--drafts", json.dumps([self.RANGE])],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env()) for _ in range(2)]
+        self.assertEqual([json.loads(r.communicate(timeout=60)[0])["status"] for r in runs], ["done", "done"])
+        self.assertEqual(len(self.mine()), 1)
+
+    def test_comment_now_posts_once_even_when_its_answer_is_lost(self):
+        self.github(lose="addPullRequestReview")
+        line = ["post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)]
+        self.assertEqual(self.run_command(*line).returncode, 1)
+        self.assertEqual(self.finished(self.run_command(*line, "--resume"))["status"], "done")
+        [review] = self.mine()
+        self.assertEqual((review["state"], review["comments"][0]["start_line"]), ("COMMENTED", 2))
+        # Lost before it reached GitHub: a restart doesn't send it again.
+        (self.home / "gh.json").write_text(json.dumps({"github": {**self.hub(), "drop": "addPullRequestReviewThreadReply"}}))
+        reply = ["post", LINK, self.SNAP, "--op", "op-r", "--draft", json.dumps(self.REPLY)]
+        self.assertEqual(self.run_command(*reply).returncode, 1)
+        self.assertEqual(self.finished(self.run_command(*reply, "--resume"))["status"], "unknown")
+        self.assertEqual(self.finished(self.run_command(*reply))["status"], "done")
+        self.assertEqual(self.finished(self.run_command(*reply))["status"], "done")
+        self.assertEqual([c["thread"] for r in self.mine() for c in r["comments"]], [None, "PRRT_1"])
+
+    def test_a_submit_that_never_reached_github_is_not_sent_again_on_resume(self):
+        self.github(drop="submitPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        self.assertEqual(self.finished(self.submit("--resume"))["status"], "unknown")
+        self.assertEqual(([r["state"] for r in self.mine()], self.requests().count("submitPullRequestReview")), (["PENDING"], 1))
+        self.assertEqual(self.finished(self.submit())["status"], "done", "a click does")
+        self.assertEqual([r["state"] for r in self.mine()], ["CHANGES_REQUESTED"])
+
+    def test_a_review_with_more_drafts_than_can_be_checked_is_refused(self):
+        self.github()
+        many = [{**self.OLD_LINE, "id": f"d{i}", "line": i + 1} for i in range(100)]
+        result = self.submit(drafts=many)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("at most 99", result.stderr.decode())
+        self.assertEqual(self.requests(), [])
+
+    def test_a_new_target_branch_is_not_something_to_confirm(self):
+        self.github()
+        hub = self.hub()
+        hub["pr"]["base"] = "release"
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        answer = self.finished(self.submit("--accept-head", "a" * 40))
+        self.assertEqual(answer["status"], "retargeted")
+        self.assertEqual(self.mine(), [])
+
+    def test_the_same_operation_under_another_spelling_of_the_link_keeps_its_record(self):
+        self.github(drop="addPullRequestReview")
+        self.assertEqual(self.submit().returncode, 1)
+        shouting = ["submit", LINK.replace("example/app", "Example/App"), self.SNAP, "--op", "op-1", "--resume"]
+        self.assertEqual(self.finished(self.run_command(*shouting))["status"], "unknown")
+        ops = json.loads((self.home / ".local/state/herdr-review/example/app/7.ops.json").read_text())
+        self.assertIn("op-1", ops["ops"])
+
+    def test_a_summary_that_starts_with_dashes_is_a_summary(self):
+        self.github()
+        result = self.run_command("submit", LINK, self.SNAP, "--op", "op-1", "--event", "COMMENT", "--body=---\n\n**Needs work**", "--drafts=[]")
+        self.assertEqual(json.loads(result.stdout)["status"], "done", result.stderr.decode())
+        self.assertTrue(self.mine()[0]["body"].startswith("---"))
+
+    def test_a_draft_another_post_sent_is_not_sent_again(self):
+        self.github()
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)))
+        answer = self.finished(self.submit(op="op-2", event="COMMENT"))
+        self.assertEqual(answer["status"], "done")
+        self.assertEqual(sorted(answer["drafts"]), ["d-old", "d-range", "d-reply"], "all three are on GitHub now")
+        bodies = [c["body"] for r in self.mine() for c in r["comments"]]
+        self.assertEqual(sum("d-range -->" in b for b in bodies), 1)
+        again = self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c3", "--draft", json.dumps(self.RANGE)))
+        self.assertEqual((again["status"], again["drafts"]), ("done", ["d-range"]))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1, "Comment now again: nothing new")
+        # The same draft edited since is a new comment.
+        edited = {**self.RANGE, "body": "These three lines, again"}
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-e", "--draft", json.dumps(edited)))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 2)
+
+    def test_a_draft_whose_earlier_post_lost_its_answer_waits_for_that_post(self):
+        self.github(lose="addPullRequestReview")
+        line = ["post", LINK, self.SNAP, "--draft", json.dumps(self.RANGE)]
+        self.assertEqual(self.run_command(*line, "--op", "op-c").returncode, 1)
+        for again in (self.run_command(*line, "--op", "op-c2"), self.submit(op="op-2")):
+            answer = self.finished(again)
+            self.assertEqual(answer["status"], "unsettled")
+            self.assertIn("src/a.ts:2-4", answer["message"], "named where it is")
+            self.assertIn("delete", answer["message"], "with the way out")
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+        self.assertEqual(self.finished(self.run_command(*line, "--op", "op-c"))["status"], "done", "the first post finishes it")
+
+    def test_an_older_post_asked_again_leaves_out_what_a_later_one_sent(self):
+        theirs = {"id": "PRR_0", "author": "eric", "state": "PENDING", "body": "in the browser", "commit": "a" * 40, "comments": []}
+        self.github(reviews=[theirs])
+        self.assertEqual(self.finished(self.submit(op="op-a", event="COMMENT", drafts=[self.RANGE]))["status"], "blocked")
+        hub = self.hub()
+        hub["reviews"] = []
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-b", "--draft", json.dumps(self.RANGE)))
+        self.finished(self.submit(op="op-a", event="COMMENT", drafts=[self.RANGE]))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+
+    def test_a_verdict_left_with_nothing_to_say_is_not_sent(self):
+        self.github()
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)))
+        result = self.run_command("submit", LINK, self.SNAP, "--op", "op-2", "--event", "REQUEST_CHANGES", "--body=", "--drafts", json.dumps([self.RANGE]))
+        answer = self.finished(result)
+        self.assertEqual(answer["status"], "empty")
+        self.assertEqual([r["state"] for r in self.mine()], ["COMMENTED"])
+
+    def test_a_reply_to_a_thread_gone_from_github_stops_before_anything_is_made(self):
+        self.github(gone=["PRRT_1"])
+        answer = self.finished(self.submit())
+        self.assertEqual(answer["status"], "gone")
+        self.assertIn("reply", answer["message"])
+        self.assertEqual(self.mine(), [])
+        without = self.finished(self.submit(op="op-2", drafts=[self.RANGE, self.OLD_LINE]))
+        self.assertEqual(without["status"], "done", "the other drafts aren't held up")
+        now = self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-r", "--draft", json.dumps(self.REPLY)))
+        self.assertEqual(now["status"], "gone", "nor does Comment now post it")
+        self.assertNotIn("addPullRequestReviewThreadReply", self.requests())
+
+    def test_a_reply_whose_answer_was_lost_and_github_doesnt_show_is_not_sent_again_on_resume(self):
+        self.github(drop="addPullRequestReviewThreadReply")
+        self.assertEqual(self.submit().returncode, 1)
+        self.assertEqual(self.finished(self.submit("--resume"))["status"], "unknown")
+        self.assertEqual(self.requests().count("addPullRequestReviewThreadReply"), 1)
+        self.assertEqual(self.finished(self.submit())["status"], "done", "a click sends it")
+        [review] = self.mine()
+        self.assertEqual([c["thread"] for c in review["comments"]].count("PRRT_1"), 1)
+
+    def test_a_review_submitted_on_github_part_way_counts_only_what_is_in_it(self):
+        self.github(drop="addPullRequestReviewThreadReply")
+        self.assertEqual(self.submit().returncode, 1)
+        # In the browser: the person submits the pending review as it is.
+        hub = self.hub()
+        hub["reviews"][0]["state"] = "COMMENTED"
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        answer = self.finished(self.submit("--resume"))
+        self.assertEqual(answer["status"], "done")
+        self.assertEqual(sorted(answer["drafts"]), ["d-old", "d-range"], "the reply never got there, so it stays a draft")
+
+    def test_an_unsettled_draft_names_the_post_to_finish_and_that_post_can_be_finished(self):
+        self.github(lose="addPullRequestReview")
+        self.assertEqual(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)).returncode, 1)
+        answer = self.finished(self.submit(op="op-2"))
+        self.assertEqual((answer["status"], answer["earlier"]), ("unsettled", {"op": "op-c", "kind": "comment", "snapshot": self.SNAP}))
+        # Finishing it needs nothing but its id: the record has the rest.
+        self.assertEqual(self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c"))["status"], "done")
+        self.assertEqual(self.finished(self.submit(op="op-3"))["status"], "done")
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+
+    def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
+        self.github()
+        for bad in ([{"id": "x", "body": ""}], [{"id": "x", "body": "b", "path": "a", "side": "UP", "line": 3}],
+                    [{"id": "x", "body": "b", "path": "a", "side": "RIGHT", "line": 3, "start_line": 5}]):
+            result = self.submit(drafts=bad, op="op-bad")
+            self.assertEqual(result.returncode, 1, bad)
+        self.assertEqual(self.requests(), [])
+        self.assertFalse((self.home / ".local/state/herdr-review/example/app/7.ops.json").exists())
 
     def test_mistakes_say_what_went_wrong(self):
         result = self.run_command("snapshot", "not a link")
