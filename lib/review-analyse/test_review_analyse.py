@@ -904,6 +904,36 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(now["status"], "gone", "nor does Comment now post it")
         self.assertNotIn("addPullRequestReviewThreadReply", self.requests())
 
+    def test_a_reply_whose_answer_was_lost_and_github_doesnt_show_is_not_sent_again_on_resume(self):
+        self.github(drop="addPullRequestReviewThreadReply")
+        self.assertEqual(self.submit().returncode, 1)
+        self.assertEqual(self.finished(self.submit("--resume"))["status"], "unknown")
+        self.assertEqual(self.requests().count("addPullRequestReviewThreadReply"), 1)
+        self.assertEqual(self.finished(self.submit())["status"], "done", "a click sends it")
+        [review] = self.mine()
+        self.assertEqual([c["thread"] for c in review["comments"]].count("PRRT_1"), 1)
+
+    def test_a_review_submitted_on_github_part_way_counts_only_what_is_in_it(self):
+        self.github(drop="addPullRequestReviewThreadReply")
+        self.assertEqual(self.submit().returncode, 1)
+        # In the browser: the person submits the pending review as it is.
+        hub = self.hub()
+        hub["reviews"][0]["state"] = "COMMENTED"
+        (self.home / "gh.json").write_text(json.dumps({"github": hub}))
+        answer = self.finished(self.submit("--resume"))
+        self.assertEqual(answer["status"], "done")
+        self.assertEqual(sorted(answer["drafts"]), ["d-old", "d-range"], "the reply never got there, so it stays a draft")
+
+    def test_an_unsettled_draft_names_the_post_to_finish_and_that_post_can_be_finished(self):
+        self.github(lose="addPullRequestReview")
+        self.assertEqual(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)).returncode, 1)
+        answer = self.finished(self.submit(op="op-2"))
+        self.assertEqual((answer["status"], answer["earlier"]), ("unsettled", {"op": "op-c", "kind": "comment", "snapshot": self.SNAP}))
+        # Finishing it needs nothing but its id: the record has the rest.
+        self.assertEqual(self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c"))["status"], "done")
+        self.assertEqual(self.finished(self.submit(op="op-3"))["status"], "done")
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+
     def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
         self.github()
         for bad in ([{"id": "x", "body": ""}], [{"id": "x", "body": "b", "path": "a", "side": "UP", "line": 3}],
