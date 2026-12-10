@@ -544,6 +544,42 @@ class ReviewAnalyse(unittest.TestCase):
                          [("Fa", "open", 3), ("Fb", "stale", 2), ("Fc", "stale", 5)])
         self.assertNotIn("fixed", json.dumps(carried))
 
+    def test_a_finding_off_the_diff_says_so_and_bad_ones_are_dropped(self):
+        snap = self.snapshot_of_feature()
+        reply = json.loads(self.reply(["H1", "H2", "H3", "H4"]))
+        # e.txt's hunk shows its last lines; line 1 is not in the diff.
+        reply["findings"] = [{"severity": "red", "file": "e.txt", "line": 1, "title": "Far away"},
+                             {"severity": "red", "file": "e.txt", "line": 10, "title": "Here"},
+                             {"severity": "red", "file": ["e.txt"], "line": 1, "title": "A list"},
+                             {"severity": "red", "file": "e.txt", "line": True, "title": "A yes"},
+                             None]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, snap)
+        self.assertEqual([(f["title"], f["line"], f["in_diff"]) for f in tour["findings"]], [("Far away", 1, False), ("Here", 10, True)])
+        self.assertEqual(tour["findings_dropped"], 3)
+
+    def test_lines_are_counted_as_git_counts_them_and_a_change_past_the_shown_words_is_a_change(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        long_bug = "x" * 1000 + "BUG"
+        self.write("f.txt", f"a\u2028b\nTARGET\n{long_bug}\n")
+        first = self.commit("first")
+        self.publish(first, base)
+        old, _ = self.answer("snapshot", LINK)
+        reply = json.loads(self.reply(["H1"]))
+        reply["findings"] = [{"severity": "red", "file": "f.txt", "line": 2, "title": "Target"},
+                             {"severity": "red", "file": "f.txt", "line": 3, "title": "Long"}]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, old["snapshot"])
+        self.assertEqual([f["text"] for f in tour["findings"]], ["TARGET", ("x" * 1000)])
+        self.write("f.txt", "ab\nTARGET\n" + "x" * 1000 + "FIX\n")
+        pushed = self.commit("pushed")
+        self.publish(pushed, base)
+        new, _ = self.answer("snapshot", LINK)
+        carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(tour["findings"]))
+        self.assertEqual([(f["title"], f["status"], f["line"]) for f in carried["findings"]], [("Target", "open", 2), ("Long", "stale", 3)])
+        self.assertEqual([f["in_diff"] for f in carried["findings"] if f["status"] == "open"], [True])
+
     def test_the_agent_has_no_tools_and_no_github_login(self):
         snap = self.snapshot_of_feature()
         self.fake_pi(reply=self.reply(["H1", "H2", "H3", "H4"]))
