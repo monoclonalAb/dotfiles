@@ -34,7 +34,14 @@
       it starts in `diff`'s lines and how many lines it has), or "fallback"
       with a `reason` when the diff is too big or the reply doesn't put
       every hunk in exactly one part. A ready tour is kept per snapshot and
-      model under ~/.cache/herdr-review/_tours/.
+      model under ~/.cache/herdr-review/_tours/. Its `findings` are the
+      agent's possible bugs, each on a line of the head with that line's
+      text, ranked red, orange or grey, with an id from its file, line text
+      and title.
+
+  review-analyse carry <link> <snapshot id> --findings <JSON list>
+      An earlier snapshot's findings on this one: "open" at the line where
+      their line's text is now, else "stale" (never "fixed").
 
   review-analyse threads <link> <snapshot id>
       Prints the pull request's review threads as JSON, as GitHub has them
@@ -104,7 +111,7 @@ TOUR_MODEL = "openai-codex/gpt-6.2-sol"
 MODEL = re.compile(r"^[\w.-]+/[\w.-]+$")
 TOUR_THINKING = "high"
 TOUR_TIMEOUT = 300
-TOUR_VERSION = 2  # change it when the prompt changes, so tours are made again
+TOUR_VERSION = 3  # change it when the prompt or the tour's shape changes, so tours are made again
 MAX_HUNKS = 600
 HUNK_LINES = 300  # lines of one hunk the agent reads
 DIFF_BUDGET = 400_000  # characters of hunks the agent reads, past which there is no tour
@@ -569,7 +576,73 @@ def make_tour(link, snapshot_id, model, env, timeout):
                "cost": (usage.get("cost") or {}).get("total"), "tokens": {k: usage.get(k) for k in ("input", "output", "cacheRead")}}
     if tour is None:
         return answer | {"status": "fallback", "reason": reason}
-    return answer | {"status": "ready"} | tour
+    tour["findings"], dropped = anchor_findings(tour["findings"], repo_path, head, files, env)
+    return answer | {"status": "ready", "findings_dropped": dropped} | tour
+
+
+SEVERITIES = ("red", "orange", "grey")
+
+
+def head_lines(repo_path, head, path, env):
+    """The file's lines at the head, or None (gone, or binary)."""
+    result = subprocess.run(["git", "cat-file", "blob", f"{head}:{path}"], cwd=repo_path, env=env, capture_output=True)
+    if result.returncode != 0 or b"\0" in result.stdout:
+        return None
+    return result.stdout.decode("utf-8", "replace").splitlines()
+
+
+def finding_id(path, text, title):
+    """The same finding, wherever its line moves: its file, its line's words and its title."""
+    return "F" + hashlib.sha256(f"{path}\n{text.strip()}\n{title}".encode()).hexdigest()[:12]
+
+
+def anchor_findings(raw, repo_path, head, files, env):
+    """The agent's findings on lines of the head, each with its line's text, so
+    a later snapshot can find the line again. A finding on a file not in the
+    pull request, or past its end, is dropped (counted)."""
+    paths = {f["path"] for f in files if f["status"] != "removed"}
+    lines, out, dropped = {}, [], 0
+    for f in raw:
+        path, line = f.get("file"), f.get("line")
+        if path not in paths or not isinstance(line, int) or line < 1:
+            dropped += 1
+            continue
+        if path not in lines:
+            lines[path] = head_lines(repo_path, head, path, env) or []
+        if line > len(lines[path]):
+            dropped += 1
+            continue
+        text = lines[path][line - 1][:WIDTH]
+        title = plain(f.get("title"), 200) or "A possible bug"
+        severity = str(f.get("severity", "")).strip().lower().replace("gray", "grey")
+        finding = {"id": finding_id(path, text, title), "severity": severity if severity in SEVERITIES else "grey",
+                   "path": path, "side": "RIGHT", "line": line, "text": text, "title": title,
+                   "explanation": plain(f.get("explanation"), 4000), "suggested_fix": plain(f.get("suggested_fix"), 4000)}
+        if all(o["id"] != finding["id"] for o in out):
+            out.append(finding)
+    return out, dropped
+
+
+def carry(link, snapshot_id, findings, env):
+    """Findings of an earlier snapshot on this one: "open" at the line where
+    their line's words are now (the nearest, if several), else "stale". A
+    finding is never taken as fixed here: its line changing says nothing
+    about whether the bug went."""
+    _owner, _repo, link, repo_path, head, _merge_base, _base = pinned(link, snapshot_id, env)
+    lines, out = {}, []
+    for f in findings:
+        if not isinstance(f, dict) or not isinstance(f.get("path"), str) or not isinstance(f.get("line"), int):
+            raise AnalyseError(f"not a finding: {json.dumps(f)[:200]}")
+        if f["path"] not in lines:
+            lines[f["path"]] = head_lines(repo_path, head, f["path"], env)
+        now = lines[f["path"]]
+        words = (f.get("text") or "").strip()
+        at = [i + 1 for i, line in enumerate(now or []) if words and line[:WIDTH].strip() == words]
+        if at:
+            out.append({**f, "status": "open", "line": min(at, key=lambda n: (abs(n - f["line"]), n))})
+        else:
+            out.append({**f, "status": "stale"})
+    return {"pr": link, "snapshot": snapshot_id, "findings": out}
 
 
 def tour_path(owner, repo, snapshot_id, model, env):
@@ -1043,6 +1116,10 @@ def main(argv=None):
     guide.add_argument("snapshot")
     guide.add_argument("--model", default=TOUR_MODEL, help=f"Pi's provider/id (default {TOUR_MODEL})")
     guide.add_argument("--timeout", type=int, default=TOUR_TIMEOUT, help=argparse.SUPPRESS)
+    moved_on = commands.add_parser("carry", help="an earlier snapshot's findings, found again on this one")
+    moved_on.add_argument("link")
+    moved_on.add_argument("snapshot")
+    moved_on.add_argument("--findings", required=True, help="the findings, as a JSON list")
     said = commands.add_parser("threads", help="the pull request's review threads, placed on a snapshot")
     said.add_argument("link")
     said.add_argument("snapshot")
@@ -1071,6 +1148,8 @@ def main(argv=None):
             answer = submit(args.link, args.snapshot, args.op, args.event, args.body, json.loads(args.drafts), args.accept_head, args.resume, env)
         elif args.command == "post":
             answer = post(args.link, args.snapshot, args.op, json.loads(args.draft), args.accept_head, args.resume, env)
+        elif args.command == "carry":
+            answer = carry(args.link, args.snapshot, json.loads(args.findings), env)
         elif args.command == "threads":
             answer = threads(args.link, args.snapshot, env)
         elif args.command == "tour":

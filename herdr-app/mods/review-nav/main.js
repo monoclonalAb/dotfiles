@@ -80,6 +80,12 @@ const THREADS_TIMEOUT = 120000;
 // "own" | "closed" | "unknown" | "error", message, url, head, and the ids of
 // the drafts posted). Only this mod posts.
 export const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
+// The snapshot's findings ({ pr, snapshot, status, findings }: the tour's,
+// and the last snapshot's carried over by review-analyse carry, each "open"
+// or "stale"), and the marks put on them ({ pr, marks: { id: "invalid" } },
+// review-page's).
+export const FINDINGS = "review-mode.findings", MARKS = "review-mode.marks";
+const SEVERITY = { red: 0, orange: 1, grey: 2 };
 const POST_TIMEOUT = 180000;
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
 // The agent has 5 minutes; review-analyse also reads the diff, or waits for
@@ -342,6 +348,32 @@ export function withViewed(text, link, snapshot, path, on) {
   return JSON.stringify({ ...state, snapshots }, null, 1);
 }
 
+// The findings an earlier snapshot of this pull request kept, its latest
+// one's, still open there: what a new snapshot carries over.
+export function earlierFindings(text, link, snapshot) {
+  const state = text ? parseState(text) : null;
+  if (!state || !samePr(state.pr, link)) return [];
+  const before = Object.entries(state.snapshots ?? {}).filter(([id, s]) => id !== snapshot && Array.isArray(s?.findings))
+    .sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0))[0]?.[1];
+  return (before?.findings ?? []).filter((f) => f?.status === "open" && typeof f.id === "string");
+}
+
+// The file's text with a snapshot's findings kept, and when.
+export function withFindings(text, link, snapshot, findings, at) {
+  const state = text ? parseState(text) : { pr: link, snapshots: {} };
+  if (!state || typeof state !== "object") throw new Error("the review's state file is not readable JSON");
+  if (!samePr(state.pr, link)) throw new Error("the review's state file belongs to another pull request");
+  const snapshots = { ...(state.snapshots ?? {}) };
+  snapshots[snapshot] = { ...(snapshots[snapshot] ?? {}), findings, at };
+  return JSON.stringify({ ...state, snapshots }, null, 1);
+}
+
+// Open findings in a file, not marked invalid, and the worst one's severity.
+export function findingsIn(findings, marks, path) {
+  const open = (findings ?? []).filter((f) => f.path === path && f.status === "open" && marks?.[f.id] !== "invalid");
+  return { count: open.length, worst: open.map((f) => f.severity).sort((a, b) => (SEVERITY[a] ?? 3) - (SEVERITY[b] ?? 3))[0] ?? null };
+}
+
 // Saves one tick: read, change, write only if nobody saved in between; if
 // someone did, read their save and re-apply just this tick.
 // disk: { read(path), write(path, text, expected) }, as readTextFile and
@@ -355,6 +387,22 @@ export async function saveViewed(disk, home, link, snapshot, path, on) {
     try {
       await disk.write(file, after, before);
       return viewedIn(after, link, snapshot);
+    } catch (e) {
+      if (attempt >= 2) throw e;
+    }
+  }
+}
+
+// Saves a snapshot's findings, as saveViewed saves a tick.
+export async function saveFindings(disk, home, link, snapshot, findings, at) {
+  const file = statePath(home, link);
+  for (let attempt = 0; ; attempt++) {
+    const before = await disk.read(file);
+    const after = withFindings(before, link, snapshot, findings, at);
+    if (utf8Bytes(after) > MAX_STATE) throw new Error("the review's state file would pass 1 MiB; findings not kept");
+    try {
+      await disk.write(file, after, before);
+      return;
     } catch (e) {
       if (attempt >= 2) throw e;
     }
@@ -433,6 +481,10 @@ export default class ReviewNav extends View {
     if (open && snap?.pr === open.url && snap.status === "ready" && !(said?.pr === open.url && said.snapshot === snap.snapshot && said.status !== "loading")) this.threads(open.url, snap.snapshot, cx);
     const toured = tourOf(open, snap)?.status;
     if (open && snap?.pr === open.url && snap.status === "ready" && (toured === "loading" || toured === undefined)) this.tourOrWait(open.url, snap.snapshot, toured === "loading", cx);
+    // Findings not worked out yet for a tour that is in (or off).
+    const found = shared(FINDINGS);
+    if (open && snap?.pr === open.url && snap.status === "ready" && toured && toured !== "loading"
+      && !(found?.pr === open.url && found.snapshot === snap.snapshot && found.status !== "loading")) this.findings(open.url, snap.snapshot, tourOf(open, snap), cx);
     cx.spawn(async (cx) => {
       const kept = keptList(await readTextFile(keptPath()).catch(() => null));
       if (!kept || this.list) return; // a fresh list came first
@@ -544,6 +596,7 @@ export default class ReviewNav extends View {
     setShared(PART, null);
     setShared(THREADS, null);
     setShared(SUBJECT, null);
+    setShared(FINDINGS, null);
     this.snapshot(pr, cx);
   }
 
@@ -631,7 +684,35 @@ export default class ReviewNav extends View {
   // "off" until Write the tour asks (ASK).
   tourOrWait(url, snapshot, asked, cx) {
     if (asked || tourSettings().auto) this.tour(url, snapshot, cx);
-    else setShared(TOUR, { pr: url, snapshot, status: "off" });
+    else {
+      setShared(TOUR, { pr: url, snapshot, status: "off" });
+      this.findings(url, snapshot, null, cx);
+    }
+  }
+
+  // The snapshot's findings (FINDINGS): the tour's, then the last snapshot's
+  // still open there, carried over (review-analyse carry); kept in the state
+  // file for the next.
+  findings(url, snapshot, tour, cx) {
+    const request = `${Date.now()}-${Math.random()}`;
+    setShared(FINDINGS, { pr: url, snapshot, status: "loading", request });
+    cx.spawn(async (cx) => {
+      let next;
+      try {
+        const fresh = tour?.status === "ready" ? (tour.findings ?? []).map((f) => ({ ...f, status: "open" })) : [];
+        const before = earlierFindings(await readTextFile(statePath(home(), url)).catch(() => null), url, snapshot)
+          .filter((f) => !fresh.some((x) => x.id === f.id));
+        const carried = before.length ? answer(await analyse(["carry", url, snapshot, `--findings=${JSON.stringify(before)}`], 60000)).findings : [];
+        const all = [...fresh, ...carried];
+        await saveFindings({ read: readTextFile, write: writeTextFile }, home(), url, snapshot, all, Date.now());
+        next = { pr: url, snapshot, status: "ready", findings: all };
+      } catch (e) {
+        next = { pr: url, snapshot, status: "error", error: String(e?.message ?? e).split("\n")[0], findings: [] };
+      }
+      if (shared(FINDINGS)?.request !== request) return;
+      setShared(FINDINGS, next);
+      cx.notify();
+    });
   }
 
   // Asks an agent for the snapshot's overview and tour (TOUR); review-analyse
@@ -649,6 +730,7 @@ export default class ReviewNav extends View {
       }
       if (shared(TOUR)?.request !== request) return; // opened again, or another pull request
       setShared(TOUR, next);
+      this.findings(url, snapshot, next, cx);
       cx.notify();
     });
   }
@@ -836,7 +918,12 @@ export default class ReviewNav extends View {
     const viewed = new Set(v && snap?.status === "ready" && v.snapshot === snap.snapshot && v.pr === snap.pr ? v.paths : []);
     const at = shared(FILE)?.path;
     const status = this.error ?? (snap?.status === "loading" ? "Taking a snapshot…" : snap?.status === "error" ? snap.error : null);
+    const found = shared(FINDINGS);
+    const findings = found?.pr === snap?.pr && found?.snapshot === snap?.snapshot ? found.findings ?? [] : [];
+    const marks = shared(MARKS)?.pr === snap?.pr ? shared(MARKS).marks : {};
+    const tone = { red: t.blocked, orange: t.done, grey: t.dim };
     const rows = files.map((f, i) => {
+      const bugs = findingsIn(findings, marks, f.path);
       const slash = f.path.lastIndexOf("/");
       const seen = viewed.has(f.path);
       const on = f.path === at;
@@ -850,6 +937,9 @@ export default class ReviewNav extends View {
             .child(tickBox(t, seen)))
           .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(seen ? t.dim : t.foreground)
             .when(on, (el) => el.font_semibold()).child(f.path.slice(slash + 1)))
+          .when(bugs.count > 0, (el) => el.child(h_flex().id(`bugs-${i}`).flex_none().h(15).px(5).rounded(7).items_center()
+            .bg(fade(tone[bugs.worst] ?? t.dim, "24")).text_size(10.5).font_semibold().text_color(tone[bugs.worst] ?? t.dim)
+            .tooltip(`${bugs.count} possible ${bugs.count === 1 ? "bug" : "bugs"}`).child(String(bugs.count))))
           .child(h_flex().flex_none().gap(5).text_size(10.5).font_family(mono())
             .when(f.too_large, (el) => el.child(div().text_color(t.dim).child(f.binary ? "binary" : "large")))
             .when(!f.too_large, (el) => el
