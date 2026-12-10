@@ -718,7 +718,10 @@ export default class ReviewPage extends View {
       ? rows.find((r) => r.hunk === row.hunk && sideKeys(r).includes(`${side}:${open.start_line ?? open.line}`)) : null;
     const start = from ? Math.min(open.start_line ?? open.line, line) : null;
     const end = from ? Math.max(open.line, line) : line;
-    this.select({ ...base, kind: "line", side, line: end, start_line: start !== null && start < end ? start : null }, cx, !!from);
+    const next = { ...base, kind: "line", side, line: end, start_line: start !== null && start < end ? start : null };
+    // The box's draft moves to the range, unless the range has one already.
+    const there = draftOf(next, this.draftsNow(file.pr, file.snapshot));
+    this.select(next, cx, !!from && (!there || there.id === this.bound?.draft));
   }
 
   // The comment panel under the diff: what it is on, a thread's comments,
