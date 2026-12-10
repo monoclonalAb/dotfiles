@@ -460,6 +460,17 @@ The global servers:
   since asking for any it lacks fails the sign-in; it now matches the server's
   advertised list. Sign in with `pi mcp login slack`; after changing scopes run
   `pi mcp logout slack` first, because login skips a server already signed in.
+  Slack's server adds a "*Sent using* Pi Slack MCP" line under what three of its
+  tools post (`slack_send_message`, `slack_schedule_message`, and
+  `slack_complete_file_upload` when it shares the file), with no setting to stop
+  it. So `pi/mcp.json` hides them, and the
+  [`slack-post`](../pi/extensions/slack-post/index.ts) extension refuses any call
+  to them as well and adds two tools in their place: `slack_post_message` (send
+  now, or later with `post_at`) and `slack_post_file` (finish an upload and share
+  it). They use Slack's own API with the token from this sign-in, so what they post
+  shows as yours with no extra line. Drafts (`slack_send_message_draft`) still go
+  through Slack's server; you send them yourself. A Pi started before this change
+  keeps the old tools until `/reload`.
 
 ## OMP
 

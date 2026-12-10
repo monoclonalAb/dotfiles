@@ -117,6 +117,11 @@
     },
     "slack": {
       "url": "https://mcp.slack.com/mcp",
+      "toolExposure": {
+        "slack_send_message": "hidden",
+        "slack_schedule_message": "hidden",
+        "slack_complete_file_upload": "hidden"
+      },
       "oauth": {
         "clientId": "5656258675987.12846571516244",
         "clientSecret": "!/usr/bin/security find-generic-password -s slack-mcp-client-secret -w",
