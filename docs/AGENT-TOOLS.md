@@ -177,6 +177,10 @@ has the same commands. Use only placeholders both harnesses expand (`$ARGUMENTS`
   clears it (the old list is kept in `last-emptied.json` beside it). Both call
   [`review-queue`](../bin/review-queue), which also works by hand (`list`,
   `remove`); the list is `~/.local/state/review-queue/queue.json`.
+- `/slack <user> [notes]`: draft a Slack DM to that person listing the
+  conversation's open PRs, grouped by area, one sentence each, in your usual
+  wording. It saves a Slack draft for you to send and never sends; it stops if
+  the person is outside `witheveryday.ai` and never drafts in an `ext-` channel.
 - `/rho <task>`: the default way to work on a task (below).
 - `/rho-verify [notes]`: give a project its own way to prove a change (below).
 - `/poteto <task>`: work on the task in pstack's poteto-mode (below).
