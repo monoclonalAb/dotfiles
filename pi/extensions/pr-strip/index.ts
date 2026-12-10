@@ -1,10 +1,12 @@
 // Per-conversation pull request status strip above Pi's input box.
 //
-// Tracks ONLY pull requests developed in this worktree/conversation:
+// Tracks ONLY pull requests developed in this conversation:
 //   1. Pull requests created via `gh pr create` in Pi's bash tool.
-//   2. The pull request for the worktree's checked-out feature branch (so
-//      switching branches or opening stacked PRs in the same worktree keeps
-//      every PR you worked on in the strip).
+//   2. The pull request for the checked-out feature branch, once this
+//      conversation has worked on that branch (switched to it, pushed it, or
+//      run `gh pr create/edit/…` on it), so stacked PRs accumulate. Several
+//      conversations can share one checkout, and a branch another one checked
+//      out is not this one's.
 //   3. Any PR manually pinned with `/pr add`.
 //
 // It never scrapes arbitrary GitHub URLs from chat messages, docs, or file
@@ -88,7 +90,9 @@ export interface PrRecord {
 export type PrStripEntryData =
   | { action: "add"; url: string }
   | { action: "remove"; key: string }
-  | { action: "clear"; keys: string[] };
+  | { action: "clear"; keys: string[] }
+  /** A branch this conversation worked on, so its PR joins the strip when one appears. */
+  | { action: "branch"; branch: string };
 
 export interface StripTheme {
   fg: (color: ThemeColor, text: string) => string;
@@ -223,14 +227,16 @@ export function extractPrRefs(content: unknown): PrRef[] {
   return refs;
 }
 
-/** Reconstruct tracked PRs and dismissed keys from `pr-strip` session entries only. */
+/** Reconstruct tracked PRs, dismissed keys and worked-on branches from `pr-strip` session entries only. */
 export function reconstructTracked(entries: readonly SessionEntryLike[]): {
   refs: PrRef[];
   dismissed: Set<string>;
+  branches: Set<string>;
 } {
   const refs: PrRef[] = [];
   const byKey = new Map<string, PrRef>();
   const dismissed = new Set<string>();
+  const branches = new Set<string>();
 
   const addRef = (ref: PrRef) => {
     dismissed.delete(ref.key);
@@ -254,6 +260,8 @@ export function reconstructTracked(entries: readonly SessionEntryLike[]): {
     if (data.action === "add" && typeof data.url === "string") {
       const ref = parsePrRef(data.url);
       if (ref) addRef(ref);
+    } else if (data.action === "branch" && typeof data.branch === "string" && data.branch) {
+      branches.add(data.branch);
     } else if (data.action === "remove" && typeof data.key === "string") {
       removeKey(data.key.toLowerCase());
     } else if (data.action === "clear") {
@@ -266,7 +274,7 @@ export function reconstructTracked(entries: readonly SessionEntryLike[]): {
     }
   }
 
-  return { refs, dismissed };
+  return { refs, dismissed, branches };
 }
 
 const FAIL_CONCLUSIONS = new Set([
@@ -459,6 +467,11 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
   const pendingPrCreates = new Set<string>();
   const pendingBranchTriggers = new Set<string>();
   let branchCheckBusy = false;
+  // A check asked for while one ran, and whether the next check claims the branch.
+  let checkAgain = false;
+  let claimNext = false;
+  // Branches this conversation worked on; only their PRs are added by a branch check.
+  let claimed = new Set<string>();
   let lastCheckedBranch = "";
   let lastBranchCheckAt = 0;
   // The PR for the checked-out branch, and the label last written (undefined: none yet).
@@ -612,9 +625,19 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     for (const record of due) void refreshRecord(record, version);
   }
 
+  // Look up the checked-out branch's PR. It is added only for a branch this
+  // conversation claimed (claimNext: a bash command just worked on it);
+  // otherwise it only marks a PR the conversation already tracks as current.
   async function checkWorktreeBranchPr(force = false) {
-    if (!active || !cwd || branchCheckBusy) return;
+    if (!active || !cwd) return;
+    if (branchCheckBusy) {
+      // The running check may have read the branch before the command changed it.
+      if (force) checkAgain = true;
+      return;
+    }
     const version = generation;
+    const claim = claimNext;
+    claimNext = false;
     branchCheckBusy = true;
     try {
       const branchRes = await exec("git", ["branch", "--show-current"], { cwd, timeout: 3000 });
@@ -627,6 +650,10 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
           renderWidget();
         }
         return;
+      }
+      if (claim && !claimed.has(branch)) {
+        claimed.add(branch);
+        pi.appendEntry(ENTRY_TYPE, { action: "branch", branch } satisfies PrStripEntryData);
       }
       const t = now();
       if (!force && branch === lastCheckedBranch && t - lastBranchCheckAt < ACTIVE_TTL_MS) return;
@@ -641,8 +668,9 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       // failure (offline, signed out) keeps what it knew.
       const none = prRes.code !== 0 && /^no pull requests found/i.test((prRes.stderr || prRes.stdout).trim());
       if (!ref && !none) return;
-      const nextKey = ref?.key;
-      const added = Boolean(parsed && ref && addRefs([ref], { persist: true, initialStatus: parsed }));
+      const ours = Boolean(ref && (claimed.has(branch) || records.some((r) => r.ref.key === ref.key)));
+      const nextKey = ours ? ref?.key : undefined;
+      const added = Boolean(ours && parsed && ref && addRefs([ref], { persist: true, initialStatus: parsed }));
       if (added || nextKey !== currentKey) {
         currentKey = nextKey;
         renderWidget();
@@ -651,6 +679,10 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       // Ignore git/gh errors when cwd is not a git repo or gh is offline.
     } finally {
       branchCheckBusy = false;
+      if (checkAgain && active) {
+        checkAgain = false;
+        void checkWorktreeBranchPr(true);
+      }
     }
   }
 
@@ -660,9 +692,11 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     lastCheckedBranch = "";
     lastBranchCheckAt = 0;
     currentKey = undefined;
+    claimNext = false;
     const branch = ctx.sessionManager.getBranch() as unknown as SessionEntryLike[];
     const state = reconstructTracked(branch);
     dismissed = state.dismissed;
+    claimed = state.branches;
     records = state.refs.map((ref) => {
       const cached = statusCache.get(ref.key);
       return {
@@ -745,6 +779,7 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
       }
     }
     if (wasTrigger && !event.isError) {
+      claimNext = true;
       void checkWorktreeBranchPr(true);
     }
   });
@@ -759,6 +794,9 @@ export function registerPrStrip(pi: ExtensionAPI, options: PrStripOptions = {}) 
     currentCtx = undefined;
     records = [];
     dismissed = new Set();
+    claimed = new Set();
+    claimNext = false;
+    checkAgain = false;
     pendingPrCreates.clear();
     pendingBranchTriggers.clear();
     branchCheckBusy = false;

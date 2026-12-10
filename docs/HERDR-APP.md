@@ -131,6 +131,11 @@ layout if a file breaks the window.
   2. 11:00: #50 merges. The row ends `#56`.
   3. 12:00: #56 merges too. The row keeps `#56`, its icon now purple.
 
+  A branch's pull request counts only for a conversation that switched to,
+  pushed or ran `gh pr` on that branch. Example: four conversations share the
+  main checkout. At 10:00 the fourth switches it to `fix/retry` and opens #373.
+  Only the fourth row ends `#373`; the other three show none.
+
   When no open one is checked out, the newest open one shows. A conversation
   whose pull requests span repositories names the repository (`web#12`). The row leaves
   the pull request out when it is the only one and the Space's row already

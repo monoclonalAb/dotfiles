@@ -134,6 +134,18 @@ describe("reconstructTracked", () => {
     expect(refs.map((r) => r.number)).toEqual([1]);
     expect([...dismissed]).toEqual(["acme/web#2"]);
   });
+
+  test("replays the branches the conversation worked on", () => {
+    const entries: SessionEntryLike[] = [
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "branch", branch: "feat-part-1" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "branch", branch: "" } },
+      { type: "custom", customType: "other", data: { action: "branch", branch: "not-ours" } },
+      { type: "custom", customType: ENTRY_TYPE, data: { action: "branch", branch: "feat-part-2" } },
+    ];
+    const { refs, branches } = reconstructTracked(entries);
+    expect(refs).toEqual([]);
+    expect([...branches]).toEqual(["feat-part-1", "feat-part-2"]);
+  });
 });
 
 describe("parseGhPrStatus", () => {
@@ -336,7 +348,16 @@ describe("labelValue", () => {
 });
 
 describe("registerPrStrip lifecycle", () => {
-  function createHarness(exec: ExecRunner, branch: SessionEntryLike[] = [], env: Record<string, string> = {}) {
+  // A session entry saying the conversation worked on `name` (switched to it, pushed it).
+  const workedOn = (name: string): SessionEntryLike => ({ type: "custom", customType: ENTRY_TYPE, data: { action: "branch", branch: name } });
+  const settle = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+  function createHarness(
+    exec: ExecRunner,
+    branch: SessionEntryLike[] = [],
+    env: Record<string, string> = {},
+    { now = () => 10_000, tickMs = 60_000 }: { now?: () => number; tickMs?: number } = {},
+  ) {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
     const appended: Array<{ type: string; data: unknown }> = [];
@@ -380,9 +401,9 @@ describe("registerPrStrip lifecycle", () => {
 
     registerPrStrip(pi as never, {
       exec,
-      now: () => 10_000,
+      now,
       hyperlinks: () => false,
-      tickMs: 60_000,
+      tickMs,
       env,
     });
 
@@ -409,7 +430,7 @@ describe("registerPrStrip lifecycle", () => {
     h.handlers.get("session_shutdown")?.();
   });
 
-  test("tracks worktree branch PR and gh pr create, ignores unrelated bash/read output", async () => {
+  test("tracks the PR of a branch it worked on and gh pr create, ignores unrelated bash/read output", async () => {
     let currentBranch = "feat-part-1";
     const h = createHarness(async (cmd, args) => {
       if (cmd === "git") return { code: 0, stdout: `${currentBranch}\n`, stderr: "" };
@@ -437,7 +458,7 @@ describe("registerPrStrip lifecycle", () => {
         }),
         stderr: "",
       };
-    });
+    }, [workedOn("feat-part-1")]);
 
     h.handlers.get("session_start")?.({}, h.ctx);
     await new Promise((r) => setTimeout(r, 10));
@@ -494,14 +515,13 @@ describe("registerPrStrip lifecycle", () => {
       if (currentBranch === "feat-part-1") return { code: 0, stdout: pr(412, false, "Part one"), stderr: "" };
       if (currentBranch === "feat-part-2") return { code: 0, stdout: pr(415, true, "Part two"), stderr: "" };
       return { code: 1, stdout: "", stderr: `no pull requests found for branch "${currentBranch}"` };
-    }, [], { HC_TERMINAL_ID: "t7", HC_BIN_PATH: "/opt/hc" });
+    }, [workedOn("feat-part-1")], { HC_TERMINAL_ID: "t7", HC_BIN_PATH: "/opt/hc" });
     const last = () => {
       const value = labels.at(-1)!;
       expect(value.startsWith(`${LABEL_KEY}=`)).toBe(true);
       const json = value.slice(LABEL_KEY.length + 1);
       return json ? JSON.parse(json) : [];
     };
-    const settle = () => new Promise((r) => setTimeout(r, 10));
     const bash = async (id: string, command: string, text = "") => {
       h.handlers.get("tool_execution_start")?.({ toolCallId: id, toolName: "bash", args: { command } }, h.ctx);
       h.handlers.get("tool_execution_end")?.({ toolCallId: id, toolName: "bash", isError: false, result: { content: [{ type: "text", text }] } }, h.ctx);
@@ -544,11 +564,117 @@ describe("registerPrStrip lifecycle", () => {
       calls.push(cmd);
       if (cmd === "git") return { code: 0, stdout: "feat\n", stderr: "" };
       return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/web/pull/9" }), stderr: "" };
-    });
+    }, [workedOn("feat")]);
     h.handlers.get("session_start")?.({}, h.ctx);
     await new Promise((r) => setTimeout(r, 10));
     expect(h.renderLine()).toBe(" PRs  #9 open");
     expect(calls.filter((c) => c !== "git" && c !== "gh")).toEqual([]);
     h.handlers.get("session_shutdown")?.();
+  });
+
+  // Several conversations share one checkout; one of them switches it to a
+  // branch and opens #373. The others must not take #373 as their own.
+  describe("a checkout shared with other conversations", () => {
+    const pr373 = JSON.stringify({ state: "OPEN", isDraft: true, title: "Retry BWoFs", url: "https://github.com/acme/web/pull/373" });
+    function sharedHarness(branch: SessionEntryLike[] = [], { prOpen = () => true } = {}) {
+      let clock = 10_000;
+      const labels: string[] = [];
+      const h = createHarness(async (cmd, args) => {
+        if (cmd === "/opt/hc") {
+          labels.push(args[2]!);
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (cmd === "git") return { code: 0, stdout: "fix/retry-bwof\n", stderr: "" };
+        if (args[2] === "--json" && !prOpen()) return { code: 1, stdout: "", stderr: 'no pull requests found for branch "fix/retry-bwof"' };
+        return { code: 0, stdout: pr373, stderr: "" };
+      }, branch, { HC_TERMINAL_ID: "t7", HC_BIN_PATH: "/opt/hc" }, { now: () => clock, tickMs: 5 });
+      const bash = async (id: string, command: string) => {
+        h.handlers.get("tool_execution_start")?.({ toolCallId: id, toolName: "bash", args: { command } }, h.ctx);
+        h.handlers.get("tool_execution_end")?.({ toolCallId: id, toolName: "bash", isError: false, result: { content: [] } }, h.ctx);
+        await settle();
+      };
+      // Let a minute pass, so the timer looks at the branch again.
+      const later = async () => {
+        clock += ACTIVE_TTL_MS;
+        await settle(30);
+      };
+      return { ...h, labels, bash, later };
+    }
+
+    test("another conversation's branch PR stays out, on start, on the timer and on /pr refresh", async () => {
+      const h = sharedHarness();
+      h.handlers.get("session_start")?.({}, h.ctx);
+      await settle();
+      await h.later();
+      await h.commands.get("pr")!.handler("refresh", h.ctx);
+      await h.bash("t1", "cat src/retry.ts");
+      await settle();
+      expect(h.renderLine()).toBeUndefined();
+      expect(h.appended).toEqual([]);
+      expect(h.labels.every((l) => l === `${LABEL_KEY}=`)).toBe(true);
+      h.handlers.get("session_shutdown")?.();
+    });
+
+    test("pushing the branch makes its PR this conversation's", async () => {
+      const h = sharedHarness();
+      h.handlers.get("session_start")?.({}, h.ctx);
+      await settle();
+      await h.bash("t1", "git push -u origin HEAD");
+      expect(h.renderLine()).toBe(" PRs  #373 draft");
+      expect(h.appended.map((e) => e.data)).toEqual([
+        { action: "branch", branch: "fix/retry-bwof" },
+        { action: "add", url: "https://github.com/acme/web/pull/373" },
+      ]);
+      h.handlers.get("session_shutdown")?.();
+    });
+
+    test("a branch it pushed before the PR existed picks the PR up when it opens", async () => {
+      let open = false;
+      const h = sharedHarness([], { prOpen: () => open });
+      h.handlers.get("session_start")?.({}, h.ctx);
+      await settle();
+      await h.bash("t1", "git push -u origin HEAD");
+      expect(h.renderLine()).toBeUndefined();
+      open = true;
+      await h.later();
+      expect(h.renderLine()).toBe(" PRs  #373 draft");
+      h.handlers.get("session_shutdown")?.();
+    });
+
+    test("a PR it already tracks is marked checked out without claiming the branch", async () => {
+      const added: SessionEntryLike = { type: "custom", customType: ENTRY_TYPE, data: { action: "add", url: "https://github.com/acme/web/pull/373" } };
+      const h = sharedHarness([added]);
+      h.handlers.get("session_start")?.({}, h.ctx);
+      await settle();
+      const label = h.labels.at(-1)!.slice(LABEL_KEY.length + 1);
+      expect(JSON.parse(label)).toEqual([{ repo: "acme/web", number: 373, state: "draft", title: "Retry BWoFs", current: true }]);
+      expect(h.appended).toEqual([]);
+      h.handlers.get("session_shutdown")?.();
+    });
+
+    test("a branch switch that ends during another check still claims the new branch", async () => {
+      let branch = "main";
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let gitCalls = 0;
+      const h = createHarness(async (cmd) => {
+        if (cmd === "git") {
+          const seen = branch;
+          if (++gitCalls === 1) await gate;
+          return { code: 0, stdout: `${seen}\n`, stderr: "" };
+        }
+        return { code: 0, stdout: pr373, stderr: "" };
+      });
+      h.handlers.get("session_start")?.({}, h.ctx);
+      branch = "fix/retry-bwof";
+      h.handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash", args: { command: "git switch -c fix/retry-bwof" } }, h.ctx);
+      h.handlers.get("tool_execution_end")?.({ toolCallId: "t1", toolName: "bash", isError: false, result: { content: [] } }, h.ctx);
+      release();
+      await settle();
+      expect(gitCalls).toBe(2);
+      expect(h.renderLine()).toBe(" PRs  #373 draft");
+      expect(h.appended[0]?.data).toEqual({ action: "branch", branch: "fix/retry-bwof" });
+      h.handlers.get("session_shutdown")?.();
+    });
   });
 });
