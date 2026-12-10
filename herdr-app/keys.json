@@ -138,6 +138,7 @@
 
     "ctrl-a ;": "spaces-env.toggle",
     "ctrl-a shift-;": "spaces-env.send",
+    "ctrl-a shift-d": "spaces-env.close",
     "ctrl-a '": "spaces-env.machine",
     "ctrl-a shift-'": "spaces-env.machine-prev",
     "ctrl-a shift-left": "spaces-env.prev",
@@ -200,6 +201,9 @@
     "ctrl-a b": "pane-keys.panel:sidebar",
     "cmd-b": "pane-keys.panel:sidebar",
     "ctrl-a f": "pane-keys.panel:files",
+
+    "ctrl-a c": "pane-keys.close",
+    "cmd-shift-w": "pane-keys.close",
 
     "ctrl-a g": "pane-keys.worktree:open",
     "ctrl-a shift-g": "pane-keys.worktree:new",

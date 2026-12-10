@@ -7,7 +7,10 @@
 //                             (Saved ones are skipped)
 //   next-agent.back           back to where the jumps started (again: return)
 //   next-agent.toggle-unread  save this conversation for later until you reply
-//                             (again: unsave it, marking it read)
+//                             (again: unsave it, marking it read); with
+//                             conversations picked in the sidebar, all of them
+//   next-agent.save:<t>,<t>   save those conversations (the sidebar's group menu)
+//   next-agent.read:<t>,<t>   unsave them and mark them read
 //   next-agent.latest         the agent that most recently came to need you
 //
 // Publishes shared("next-agent.dots") = { address: "blocked" | "review" |
@@ -267,6 +270,12 @@ export function planBack(chain, focusedPane, livePanes) {
 export const DOTS = "next-agent.dots";
 // The Spaces tree publishes the agents it shows, in its order.
 const ORDER = "spaces-tree.agents";
+// Conversations Shift- or Cmd-clicked in the sidebar (spaces-tree's picks).
+export const PICKED = "spaces-tree.picked-conversations";
+
+// C-a m on several picked conversations: save them all (true), or unsave them
+// all when every one is saved already. `buckets`: theirs.
+export const groupKeep = (buckets) => !buckets.length || !buckets.every((b) => b === "saved");
 export const GLYPH = { blocked: "◆", review: "●", saved: "■", working: "◐", idle: "○" };
 export const TONE = { blocked: "blocked", review: "done", saved: "accent", working: "working", idle: "idle" };
 
@@ -389,9 +398,25 @@ export default class NextAgent extends View {
     localStorage.setItem("chain", JSON.stringify(this.chain));
   }
 
-  command(command) {
+  // Save (`keep`) or unsave and mark read each of these conversations, as C-a m does one.
+  keep(list, addresses, keep) {
+    const byTerminal = new Map(terminals().map((x) => [x.address, x]));
+    for (const a of list.filter((x) => addresses.includes(x.address))) {
+      const t = byTerminal.get(a.address);
+      this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, a.status, a.seq, t?.created_ms ?? null) };
+      const labels = savedLabels(a.status, this.marks(a.address, t), keep);
+      if (labels) this.label(a.address, labels);
+    }
+    localStorage.setItem("ledger", JSON.stringify(this.ledger));
+    this.sync();
+  }
+
+  command(raw) {
+    const [command, value] = raw.includes(":") ? [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)] : [raw, ""];
     const { list, buckets } = this.sync();
     const f = focused();
+    // The conversations picked in the sidebar (spaces-tree), still there.
+    const picked = (Array.isArray(shared(PICKED)) ? shared(PICKED) : []).filter((x) => list.some((a) => a.address === x));
     if (command === "jump") {
       const order = shared(ORDER);
       const byAddress = new Map(list.map((a) => [a.address, a]));
@@ -414,6 +439,14 @@ export default class NextAgent extends View {
       if (plan.chain) this.saveChain(plan.chain);
       if (plan.message) return notify({ title: plan.message, level: "info", timeout: 2500 });
       run("pane.focus", { pane: plan.target });
+    } else if ((command === "save" || command === "read") && value) {
+      // The sidebar's group menu and bar: these conversations.
+      this.keep(list, value.split(","), command === "save");
+      setShared(PICKED, []);
+    } else if (command === "toggle-unread" && picked.length) {
+      // Several picked: save them all, or unsave them all when all are saved.
+      this.keep(list, picked, groupKeep(picked.map((x) => buckets[x])));
+      setShared(PICKED, []);
     } else if (command === "toggle-unread") {
       const a = list.find((x) => x.address === f?.terminal);
       if (!a) return notify({ title: "Not an agent conversation", level: "info", timeout: 2500 });
@@ -427,7 +460,7 @@ export default class NextAgent extends View {
       this.sync();
       notify({ title: keep ? "Saved until you reply" : "Removed from Saved", level: "info", timeout: 2000 });
     } else {
-      notify({ title: `next-agent: unknown command ${command}`, level: "warning" });
+      notify({ title: `next-agent: unknown command ${raw}`, level: "warning" });
     }
   }
 

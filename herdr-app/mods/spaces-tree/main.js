@@ -61,6 +61,15 @@
 // - The list follows focus: a jump to a conversation (a top band row, C-a u,
 //   the picker) scrolls the tree just enough to show its row, and keeps it
 //   in view until you scroll the list yourself (follow).
+// - Group actions: Shift-click a Space's row (or a review's), or a
+//   conversation's, to pick every row from the anchor to it, Cmd-click to add
+//   or drop one (pickClick). A bar at the bottom, the menu on a picked row
+//   (the spaces-menu mod) and the keys then act on them all: Spaces move to
+//   the other environment, have their worktrees removed or close;
+//   conversations are saved, marked read or closed. A plain click anywhere
+//   drops the picks; so does the drawer shutting, so a key never acts on
+//   picks out of sight. Right-clicking a conversation that is not picked opens
+//   its pane menu, as in its terminal.
 //
 // Publishes shared "spaces-tree.fanout" (fan-out workers and their states; see
 // fanWorkers), "spaces-tree.order" (every Space in tree order, reviews last) and
@@ -69,7 +78,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, placement, nextCommand, notify, appHome, home, readTextFile, writeTextFile } from "herdr";
+import { spaces, machines, panes, agents, terminals, focused, run, openOverlay, exec, hc, keys, theme, settings, shared, setShared, setAgentOrder, watchFolder, window, layout, placement, nextCommand, notify, appHome, home, readTextFile, writeTextFile } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Pure helpers for the tree below: pull-request lookups (the rules of
@@ -259,6 +268,63 @@ export function worktreeMove(rows, id, direction) {
   if (!next) return { message: direction === "up" ? "Already the first worktree" : "Already the last worktree" };
   return { neighbour: next.id };
 }
+
+// Picking Spaces for a group action, as Finder picks files. `order`: the Space
+// rows drawn, top to bottom; `picked`: the ids picked so far; `anchor`: where
+// the last range started; `current`: the Space you are in, the anchor until a
+// row is Cmd-clicked. `range` (Shift) picks every row from the anchor to `id`,
+// in place of the picks, or added to them with `toggle` too; `toggle` (Cmd)
+// alone adds or drops `id` and makes it the anchor. Neither: no picks.
+export function pickClick({ picked = [], anchor = null } = {}, order, id, { range = false, toggle = false } = {}, current = null) {
+  const kept = picked.filter((x) => order.includes(x));
+  if (!order.includes(id)) return { picked: kept, anchor };
+  if (range) {
+    const from = [anchor, current].find((x) => x && order.includes(x)) ?? id;
+    const [a, b] = [order.indexOf(from), order.indexOf(id)].sort((x, y) => x - y);
+    const span = order.slice(a, b + 1);
+    return { picked: toggle ? order.filter((x) => kept.includes(x) || span.includes(x)) : span, anchor: from };
+  }
+  if (toggle) return { picked: kept.includes(id) ? kept.filter((x) => x !== id) : order.filter((x) => kept.includes(x) || x === id), anchor: id };
+  return { picked: [], anchor: null };
+}
+
+// What is picked for a group action (pickClick), in the sidebar's order: Space
+// ids, or conversations' terminal addresses, never both. Shared, so the keys
+// (spaces-env's C-a D and C-a :, next-agent's C-a m, pane-keys' C-a c and
+// C-a C-g) and the spaces-menu popup and dialogs act on them.
+export const PICKED = { spaces: "spaces-tree.picked", conversations: "spaces-tree.picked-conversations" };
+// The spaces-menu dialog that removes picked worktrees or closes picked
+// conversations (props { action: "remove" | "close", ids }).
+const GROUP_DIALOG = { mod: "spaces-menu", kind: "dialog", width: 540, height: 400 };
+
+// A keys.json binding as the docs write it: "ctrl-a shift-d" is "C-a D",
+// "ctrl-a shift-;" is "C-a :", "cmd-b" is "Cmd+B". "": not bound.
+const SHIFTED = { ";": ":", "'": "\"", "/": "?", ",": "<", ".": ">", "[": "{", "]": "}", "\\": "|", "`": "~", "-": "_", "=": "+",
+  1: "!", 2: "@", 3: "#", 4: "$", 5: "%", 6: "^", 7: "&", 8: "*", 9: "(", 0: ")" };
+const MOD_NAMES = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Cmd" };
+export function keyHint(binding) {
+  return (binding ?? "").split(/\s+/).filter(Boolean).map((stroke) => {
+    const parts = stroke.split("-");
+    let key = parts.pop() || "-";
+    const mods = new Set(parts.filter(Boolean));
+    if (mods.size === 1 && mods.has("shift") && key.length === 1) {
+      mods.delete("shift");
+      key = SHIFTED[key] ?? key.toUpperCase();
+    }
+    if (mods.size === 1 && mods.has("ctrl") && key.length === 1) return `C-${key}`;
+    const name = key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1);
+    return [...[...mods].map((m) => MOD_NAMES[m] ?? m), name].join("+");
+  }).join(" ");
+}
+
+// The keys bound to `action` ("spaces-env.close"), from keys.json; "" when none.
+const bindingOf = (action) => {
+  try {
+    return keys().find((k) => k.action === action)?.keys ?? "";
+  } catch {
+    return "";
+  }
+};
 
 // Elapsed ms as a short age ("<1m", "8m", "1h 20m", "14h", "2d").
 export function formatAge(ms) {
@@ -837,6 +903,7 @@ export default class SpacesTree extends View {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.clearPicks(); // rows picked for a group action (pick)
     this.scroll = ScrollHandle.new(); // the list's, for its thumb
     this.overList = false;
     this.machines = [];
@@ -898,6 +965,7 @@ export default class SpacesTree extends View {
       if (live) this.wake(cx);
       this.drawerOn = this.drawerOut = false;
       this.reveal = null;
+      this.clearPicks();
       cx.notify();
     }
     if (!live) return;
@@ -923,6 +991,7 @@ export default class SpacesTree extends View {
       if (this.drawerOn) {
         this.turn = (this.turn ?? 0) + 1;
         this.drawerOn = this.drawerOut = false;
+        this.clearPicks();
         cx.notify();
       }
       return;
@@ -956,6 +1025,7 @@ export default class SpacesTree extends View {
       this.drawerOut = true;
     } else {
       this.drawerOut = false;
+      this.clearPicks();
       cx.timer.after(SLIDE.duration + FRAME, (cx) => {
         if (this.turn !== turn) return;
         this.drawerOn = false;
@@ -1280,6 +1350,185 @@ export default class SpacesTree extends View {
     openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
   }
 
+  // --- Group actions ----------------------------------------------------------
+  // Shift-click a row to pick every row from the anchor to it, Cmd-click to add
+  // or drop one (pickClick): Space rows (reviews too), or conversation rows,
+  // one kind at a time. The picks are shared state (PICKED), so the keys act on
+  // them too (C-a D, C-a :, C-a C-g; C-a m, C-a c). The bar at the bottom
+  // (pickBar) and the menu on a picked row (the spaces-menu popup) run the same
+  // commands. A plain click anywhere drops them (clickAway). `pickOrder` and
+  // `talkOrder`: the Space and conversation rows the last render drew.
+
+  picksOf(kind) {
+    const ids = shared(PICKED[kind]);
+    return new Set(Array.isArray(ids) ? ids : []);
+  }
+
+  // Picks `ids` of one kind, dropping the other kind's.
+  setPicks(kind, ids, anchor = null) {
+    this.anchor = anchor;
+    for (const k of Object.keys(PICKED)) {
+      const want = k === kind ? ids : [];
+      const now = shared(PICKED[k]);
+      if (!same(want, Array.isArray(now) ? now : [])) setShared(PICKED[k], want);
+    }
+  }
+
+  clearPicks() {
+    this.setPicks("spaces", []);
+  }
+
+  orderOf(kind) {
+    return (kind === "spaces" ? this.pickOrder : this.talkOrder) ?? [];
+  }
+
+  // The picks of `kind` in the sidebar's order.
+  pickList(kind) {
+    const picked = this.picksOf(kind);
+    return this.orderOf(kind).filter((id) => picked.has(id));
+  }
+
+  // The environment a group moves to: the other one than the sidebar shows.
+  otherEnv() {
+    const env = shared("spaces-env")?.active;
+    return env === "work" ? "personal" : env === "personal" ? "work" : null;
+  }
+
+  // The picked Spaces that are linked worktrees (git as the tree knows it).
+  worktreesOf(ids) {
+    const ps = this.paneList ?? panes();
+    return ids.filter((id) => {
+      const s = spaces().find((x) => x.id === id);
+      return Boolean(s && this.git[where(s, ps)]?.linked);
+    });
+  }
+
+  // A Shift- or Cmd-click on a row of `kind` picks (true); a plain one drops
+  // the picks (false), and the row then does what a click does.
+  pick(kind, id, e) {
+    const range = Boolean(e?.modifiers?.shift);
+    const toggle = Boolean(e?.modifiers?.platform);
+    if (!range && !toggle) {
+      this.clearPicks();
+      return false;
+    }
+    const current = kind === "spaces" ? spaces().find((s) => s.active)?.id ?? null : focused()?.terminal ?? null;
+    const kept = this.picksOf(kind).size ? this.pickList(kind) : [];
+    const next = pickClick({ picked: kept, anchor: kept.length ? this.anchor : null }, this.orderOf(kind), id, { range, toggle }, current);
+    this.setPicks(kind, next.picked, next.anchor);
+    return true;
+  }
+
+  clickSpace(w, e) {
+    if (!this.pick("spaces", w.id, e)) run("space.select", { id: w.id });
+  }
+
+  clickConversation(a, e) {
+    if (!this.pick("conversations", a.address, e)) run("pane.focus", { pane: a.pane });
+  }
+
+  // A press: one with Shift or Cmd (picking) keeps the picks, a plain one in
+  // the sidebar drops them, as does any press outside it. Rows act on their
+  // own click; the bar's buttons stop their press first.
+  clickAway(e, outside) {
+    if (outside ? e?.button !== "left" : e?.modifiers?.shift || e?.modifiers?.platform) return false;
+    if (!this.picksOf("spaces").size && !this.picksOf("conversations").size) return false;
+    this.clearPicks();
+    return true;
+  }
+
+  // The group menu's props for picked `ids` of `kind` (spaces-menu).
+  menuProps(kind, ids) {
+    const hint = (action) => keyHint(bindingOf(action));
+    if (kind === "spaces") {
+      return { kind, ids, dest: this.otherEnv(), worktrees: this.worktreesOf(ids),
+        keys: { move: hint("spaces-env.send"), close: hint("spaces-env.close"), remove: hint("pane-keys.worktree:remove") } };
+    }
+    const all = this.agentList ?? this.listed();
+    return { kind, ids, dots: ids.map((id) => this.dotOf(all.find((a) => a.address === id) ?? { address: id })),
+      keys: { save: hint("next-agent.toggle-unread"), close: hint("pane-keys.close") } };
+  }
+
+  // A right-click on one of several picked rows opens the group's menu
+  // (spaces-menu). On another row it drops the picks and opens that row's own
+  // menu: a Space's, or a conversation's pane menu (as in its terminal).
+  rightClick(kind, id, own) {
+    const ids = this.pickList(kind);
+    if (ids.length > 1 && ids.includes(id)) {
+      openOverlay({ mod: "spaces-menu", kind: "popup", width: 260, height: 240, props: this.menuProps(kind, ids) });
+      return;
+    }
+    this.clearPicks();
+    own();
+  }
+
+  // A picked row's mark: an accent wash behind it and an outline. In a card
+  // whose rows draw their own highlight (the focused conversation's, a hover),
+  // the wash goes first and the outline (`ring`) last, so no row covers it.
+  pickTint(key, t, on, part = "both") {
+    return div().id(key).absolute().top(0).left(0).size_full().rounded(8)
+      .when(part !== "ring", (el) => el.bg(fade(t.accent, "1a")))
+      .when(part !== "wash", (el) => el.border_1().border_color(fade(t.accent, "a6")))
+      .opacity(on ? 1 : 0).transition("opacity", FADE);
+  }
+
+  // Whether Space `id` is drawn picked (`shown`: its row shows).
+  isPicked(id, shown) {
+    return Boolean(this.pickSets?.spaces.has(id)) && shown;
+  }
+
+  // The group bar, while rows are picked: how many, the main actions (the
+  // menu has them all) and × to drop the picks.
+  pickBar(t) {
+    const kind = this.picksOf("conversations").size ? "conversations" : "spaces";
+    const ids = this.pickList(kind);
+    if (!ids.length) return null;
+    const p = this.menuProps(kind, ids);
+    const button = (id, label, tip, act, tone = null) => h_flex().id(id).h(24).px(9).flex_none().items_center().rounded(6)
+      .text_size(11.5).cursor_pointer().text_color(tone ?? t.foreground).bg(tone ? fade(tone, "24") : t.input)
+      .hover((s) => s.bg(tone ? fade(tone, "40") : t.hover))
+      .when(Boolean(tip), (el) => el.tooltip(tip))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        act();
+        cx.notify();
+      })
+      .child(label);
+    const dialog = (action, list) => openOverlay({ ...GROUP_DIALOG, props: { action, ids: list } });
+    const n = ids.length;
+    const buttons = kind === "spaces"
+      ? [
+        p.dest && button("pick-move", `Move to ${p.dest === "work" ? "Work" : "Personal"}`, p.keys.move, () => run(`spaces-env.move:${p.dest}=${ids.join(",")}`)),
+        p.worktrees.length > 0 && button("pick-remove", "Remove\u2026", `Remove ${p.worktrees.length === 1 ? "its worktree" : "their worktrees"}${p.keys.remove ? ` (${p.keys.remove})` : ""}`,
+          () => dialog("remove", p.worktrees), t.blocked),
+        button("pick-close", "Close\u2026", p.keys.close, () => run(`spaces-env.close:${ids.join(",")}`), t.blocked),
+      ]
+      : [
+        p.dots.every((d) => d === "saved")
+          ? button("pick-unsave", "Unsave", p.keys.save, () => run(`next-agent.read:${ids.join(",")}`))
+          : button("pick-save", "Save", p.keys.save, () => run(`next-agent.save:${ids.join(",")}`)),
+        button("pick-close", "Close\u2026", p.keys.close, () => dialog("close", ids), t.blocked),
+      ];
+    const what = kind === "spaces" ? (n === 1 ? "1 Space" : `${n} Spaces`) : n === 1 ? "1 conversation" : `${n} conversations`;
+    return v_flex().id("pick-bar").flex_none().mx(10).mt(4).mb(8).p(8).gap(6).rounded(9)
+      .border_1().border_color(fade(t.accent, "8c")).bg(fade(t.accent, "14"))
+      .opacity(this.isNew("pick-bar") ? 0 : 1).transition("opacity", FADE)
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(`${what} selected`))
+        .child(div().id("pick-clear").flex_none().px(4).rounded(4).text_size(12).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Clear selection")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.clearPicks();
+            cx.notify();
+          })
+          .child("\u00d7")))
+      .child(h_flex().gap(6).justify_end().children(buttons.filter(Boolean)));
+  }
+
   // Another computer than the one spaces-env shows (C-a '); none before it keeps one.
   away(machine) {
     const env = shared("spaces-env");
@@ -1366,8 +1615,10 @@ export default class SpacesTree extends View {
       if (collapsed) return [this.compact(r, t)];
       return [v_flex().id(`space-card-${r.w.id}`).flex_none().relative()
         .child(this.tint(`space-tint-${r.w.id}`, t.selected, r.w.active && !r.hidden))
+        .child(this.pickTint(`space-pick-${r.w.id}`, t, this.isPicked(r.w.id, !r.hidden), "wash"))
         .when(Boolean(r.fanout) && !r.hidden, (el) => el.children(this.fanLines(r, t)))
-        .child(this.row(r, t)).children(this.conversations(r, t))];
+        .child(this.row(r, t)).children(this.conversations(r, t))
+        .child(this.pickTint(`space-ring-${r.w.id}`, t, this.isPicked(r.w.id, !r.hidden), "ring"))];
     };
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
@@ -1769,8 +2020,10 @@ export default class SpacesTree extends View {
     const finished = pr?.state === "merged" || pr?.state === "closed";
     const repo = g?.name ?? reviewRef(r.review)?.repo ?? "";
     const top = this.agentsOf(w).map((a) => this.dotOf(a)).reduce((m, d) => (m && RANK[m] >= RANK[d] ? m : d), null);
+    if (open) this.pickOrder?.push(w.id);
     const card = v_flex().id(`review-card-${w.id}`).relative()
       .child(this.tint(`review-tint-${w.id}`, t.selected, w.active && open))
+      .child(this.pickTint(`review-pick-${w.id}`, t, this.isPicked(w.id, open), "wash"))
       .child(h_flex().id(`review-row-${w.id}`).h(28)
         .relative()
         .px(8)
@@ -1779,14 +2032,21 @@ export default class SpacesTree extends View {
         .rounded(8)
         .cursor_pointer()
         .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click(() => run("space.select", { id: w.id }))
-        .on_mouse_down("right", () => this.menu(w))
+        .on_click((e, cx) => {
+          this.clickSpace(w, e);
+          cx.notify();
+        })
+        .on_mouse_down("right", (_e, cx) => {
+          this.rightClick("spaces", w.id, () => this.menu(w));
+          cx.notify();
+        })
         .child(svg(pr && this.icons ? prIcon(pr.state) : "mods/workspace-chrome/branch.svg").size(13).flex_none()
           .text_color(pr ? t[PR_TONE[pr.state]] ?? t.dim : t.dim))
         .child(div().flex_1().min_w(0).truncate().text_color(finished ? t.dim : t.foreground)
           .child(pr ? `#${pr.number} ${pr.title}` : w.name))
         .when(Boolean(repo), (el) => el.child(div().flex_none().max_w(90).truncate().text_size(11.5).text_color(t.dim).child(repo)))
-        .when(Boolean(top), (el) => el.child(this.mark(t, top, `review-${w.id}`))));
+        .when(Boolean(top), (el) => el.child(this.mark(t, top, `review-${w.id}`))))
+      .child(this.pickTint(`review-ring-${w.id}`, t, this.isPicked(w.id, open), "ring"));
     return this.spaced(card, `review-${w.id}`, 28, open);
   }
 
@@ -1864,6 +2124,7 @@ export default class SpacesTree extends View {
       // A worker in its coordinator's Space: one step in, with its line back.
       const inset = worker ? indent + 19 * worker.depth : indent;
       const shows = open && !worker?.hidden;
+      if (shows) this.talkOrder?.push(a.address);
       const row = this.grow(h_flex(), `conv-${a.address}`, 24, shows)
         .flex_none()
         .relative()
@@ -1877,8 +2138,17 @@ export default class SpacesTree extends View {
         .cursor_pointer()
         // Inside the active Space's card (already `selected`): one step stronger.
         .child(this.tint(`conv-tint-${a.address}`, t.input, a.focused))
+        .child(this.pickTint(`conv-pick-${a.address}`, t, Boolean(this.pickSets?.conversations.has(a.address)) && shows))
         .when(!a.focused, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click(() => run("pane.focus", { pane: a.pane }))
+        .on_click((e, cx) => {
+          this.clickConversation(a, e);
+          cx.notify();
+        })
+        .on_mouse_down("right", (_e, cx) => {
+          this.rightClick("conversations", a.address, () => openOverlay({ mod: "menu", kind: "popup", width: 220, height: 260,
+            props: { tab: "pane", target: { pane: a.pane, terminal: a.address } } }));
+          cx.notify();
+        })
         .child(this.mark(t, d, a.address))
         .child(div().flex_1().min_w(0).truncate().text_color(strong || d === "blocked" || d === "review" ? t.foreground : t.muted).child(text))
         .when(Boolean(badge), (el) => el.child(this.prBadge(a.address, badge, t)))
@@ -2058,6 +2328,7 @@ export default class SpacesTree extends View {
     const pr = g?.linked ? this.prs[w.id]?.pr : null;
     const name = pr ? `#${pr.number} ${pr.title}` : w.name;
     const fan = r.fanout;
+    if (!r.hidden) this.pickOrder?.push(w.id);
     return this.grow(v_flex(), `space-${w.id}`, rowHeight({ tree: tree || fan }), !r.hidden)
       .relative()
       .px(8)
@@ -2083,16 +2354,19 @@ export default class SpacesTree extends View {
           cx.notify();
         }
       })
-      .on_mouse_up("left", (_e, cx) => {
+      .on_mouse_up("left", (e, cx) => {
         const from = this.pressed;
         const over = this.over;
         this.pressed = null;
         this.over = null;
         if (from !== null && over === i && from !== i) run("space.move", { id: spaces()[from].id, index: i + 1 });
-        else if (from === i) run("space.select", { id: w.id });
+        else if (from === i) this.clickSpace(w, e);
         cx.notify();
       })
-      .on_mouse_down("right", () => this.menu(w))
+      .on_mouse_down("right", (_e, cx) => {
+        this.rightClick("spaces", w.id, () => this.menu(w));
+        cx.notify();
+      })
       .child(
         h_flex()
           .gap(9)
@@ -2197,10 +2471,26 @@ export default class SpacesTree extends View {
     const band = collapsed ? null : this.activityBand(act, t);
     // Every row of the list with its height, in order, as it is built (follow).
     this.heights = [];
+    // The Space (and review) and conversation rows drawn, in order, as they
+    // are built (pickClick), and the picks they are drawn with.
+    this.pickOrder = [];
+    this.talkOrder = [];
+    this.pickSets = { spaces: this.picksOf("spaces"), conversations: this.picksOf("conversations") };
     const rows = this.grouped(t, collapsed, shown);
     const marker = this.follow(rows.length, cx);
     this.heights = null;
     const reviewSection = this.reviewsSection(reviews, t, collapsed);
+    // A picked row that is no longer drawn (folded, closed, the other
+    // environment) is no longer picked.
+    for (const kind of Object.keys(PICKED)) {
+      const drawnRows = new Set(this.orderOf(kind));
+      if ([...this.pickSets[kind]].some((id) => !drawnRows.has(id))) {
+        const kept = this.pickList(kind);
+        if (kept.length) this.setPicks(kind, kept, this.anchor);
+        else if (this.pickSets[kind].size) setShared(PICKED[kind], []);
+      }
+    }
+    const pickBar = collapsed ? null : this.pickBar(t);
     const computer = this.computerLabel(t, collapsed);
     // Rows drawn shut this time open on the next render.
     if (this.fresh && !this.opening) {
@@ -2218,6 +2508,9 @@ export default class SpacesTree extends View {
       .when(!drawer, (el) => el.size_full().bg(t.chrome))
       .when(Boolean(drawer), (el) => el.flex_none().w(drawer.width).h(drawer.height).bg(opaque(t.chrome)))
       .min_h(0).text_size(13).font_family(SIDEBAR_FONT).font_medium()
+      // A plain press here, or any left press outside, drops the picks (clickAway).
+      .on_mouse_down("left", (e, cx) => { if (this.clickAway(e, false)) cx.notify(); })
+      .on_mouse_down_out((e, cx) => { if (this.clickAway(e, true)) cx.notify(); })
       .when(Boolean(band), (el) => el.child(band))
       .child(h_flex().h(31).flex_none().pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
         .when(!collapsed, el => el.child(heading)))
@@ -2231,6 +2524,7 @@ export default class SpacesTree extends View {
           .when(Boolean(marker), (el) => el.child(marker)))
         .child(this.thumb(t)))
       .when(Boolean(reviewSection), (el) => el.child(reviewSection))
+      .when(Boolean(pickBar), (el) => el.child(pickBar))
       .when(Boolean(computer), (el) => el.child(computer))
       .when(collapsed, (el) => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("unfold").text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click(toggleSidebar).child("\u00bb"))));

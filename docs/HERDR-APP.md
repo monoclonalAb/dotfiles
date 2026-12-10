@@ -19,7 +19,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar like the tab bar and three cards (the sidebar's on either side, a pane's in the middle), one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `spaces-menu` (the sidebar's menu and dialog for [several picked rows](#several-spaces-or-conversations-at-once)), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -151,7 +151,9 @@ layout if a file breaks the window.
   its pull request, leaves them out. Only the active environment's Spaces
   on the computer you are on show, plus the one you are in
   ([Switching computers](#switching-computers)). Click a Space's counts (`◆1 ●2`) to fold its
-  conversations, a repository's chevron to fold its worktrees. A `/rho`
+  conversations, a repository's chevron to fold its worktrees. Shift-click or
+  Cmd-click Spaces or conversations to act on several at once
+  ([Several Spaces or conversations at once](#several-spaces-or-conversations-at-once)). A `/rho`
   fan-out's workers hang under the conversation that started them
   ([Fan-outs](#fan-outs)). No Settings or
   Add machine buttons at the bottom: `Cmd+,` or `C-a S` opens Settings, where
@@ -185,6 +187,81 @@ layout if a file breaks the window.
   pane at full brightness.
 - **Pane headers:** a blocked pane's header is red ("◆ Needs you"), a finished but
   unreviewed one peach ("● To review"), a saved one purple ("■ Saved").
+
+### Several Spaces or conversations at once
+
+Shift-click picks a run of rows in the sidebar, and Cmd-click picks or drops
+one: Spaces (review rows too) or conversations, one kind at a time. Then the
+bar at the bottom of the sidebar, the right-click menu on a picked row and the
+keys act on all of them. Example, the Spaces `dotfiles`, `fix login`, `old
+spike` and `beacon`, in that order, and you in `fix login`:
+
+1. 17:00: you Shift-click `beacon`. `fix login`, `old spike` and `beacon` are
+   picked: each gets an accent outline, and the bar says "3 Spaces selected".
+2. 17:01: you Cmd-click `fix login`, which drops it. Two are picked.
+3. 17:02: you right-click `old spike`. Instead of its own menu, a menu for
+   both opens: **Move 2 Spaces to Work**, **Deselect**, **Remove 2
+   worktrees…** and **Close 2 Spaces…**, each with its key.
+4. 17:02: you choose **Remove 2 worktrees…** (or press `C-a C-g`, or
+   **Remove…** in the bar). One dialog lists both, each with its folder and
+   what it loses: "3 uncommitted changes: they will be lost", or "Branch
+   old-spike stays". `Enter` removes them one after another, as the app's own
+   Remove worktree does: it closes the Space, waits for its terminals to end,
+   then runs `git worktree remove`. A main checkout or a locked worktree is
+   listed as staying.
+5. 17:05: instead, you click anywhere else (a pane, an empty part of the
+   sidebar). The picks go, as in Finder.
+
+**Close… / `C-a D`** asks once ("Close 2 Spaces?", naming them and what that
+ends) and closes them. **Move to Work / `C-a :`** sends them to Work; had the
+Space you are in gone too, you would stay in Personal at the Space you used
+last there, or follow them when Personal had none left. Folders and branches
+stay in both cases.
+
+Conversations work the same way. Shift-click from the conversation you are
+in, then right-click one of the picked rows: **Save 2 conversations for
+later**, **Mark 2 conversations read** (when one is unread or Saved),
+**Deselect** and **Close 2 conversations…**. When all are Saved, the first
+item is **Remove 2 conversations from Saved** instead. Close asks once in a
+dialog, then closes their panes; a Space whose panes are all picked closes
+whole. Right-clicking a conversation that is not picked opens its pane menu,
+as in its terminal.
+
+What the keys do with picks, in the `eric` layout:
+
+| Key | Nothing picked | Spaces picked | Conversations picked |
+| --- | --- | --- | --- |
+| `C-a D` | Closes this Space (the app asks) | Asks once, closes them | Closes this Space (the app asks) |
+| `C-a :` | Sends this Space | Sends them | Sends this Space |
+| `C-a C-g` | Removes this worktree ([its dialog](#removing-a-worktree)) | One dialog for their worktrees | Removes this worktree |
+| `C-a m` | Saves this conversation | Saves this conversation | Saves them all, or unsaves them when all are Saved |
+| `C-a c`, `Cmd+Shift+W` | Closes this pane | Closes this pane | One dialog, then closes them |
+
+Picks go on any plain left click: on a row (which then does what a click
+does), on an empty part of the sidebar, or anywhere outside it, including a
+menu item or a dialog button, so they go once you act. They also go when the
+drawer slides shut or another app comes in front, so a key never acts on picks
+you cannot see; with the sidebar pinned (`C-a b`) they stay until you click.
+A Shift-click or Cmd-click keeps them, and so do the fold chevrons and counts.
+A Shift-click range starts at the last row you Cmd-clicked, else at the Space
+or conversation you are in; Shift-Cmd-click adds the range to the picks.
+Dragging a Space still reorders it. A picked row that leaves the list (folded
+away, closed, sent to the other environment) is no longer picked. The narrow
+rail has no picks.
+
+`spaces-tree` keeps the picks as the shared `spaces-tree.picked` (Space ids)
+and `spaces-tree.picked-conversations` (terminals). The
+[`spaces-menu`](../herdr-app/mods/spaces-menu/main.js) mod is both the menu and
+the dialog that removes worktrees or closes conversations. The rest are
+commands of the status bar mods, where keys always arrive:
+[`spaces-env`](../herdr-app/mods/spaces-env/main.js)'s
+`move:<env>=<id>,<id>` (which also tells another computer's app about its
+Spaces) and `close:<id>,<id>` (the app's `confirm` dialog, whose answer runs
+`close-now`: each Space closes, the one you are in last);
+[`next-agent`](../herdr-app/mods/next-agent/main.js)'s `save:<t>,<t>` and
+`read:<t>,<t>`; and [`pane-keys`](../herdr-app/mods/pane-keys/main.js)'
+`close` and `worktree:remove`, which open the dialog when something is picked.
+In another layout these keys stay the app's own.
 
 ### Fan-outs
 
@@ -326,9 +403,10 @@ change tabs or move worktrees.
 | `C-a w`, `Cmd+P` | [Conversation picker](#conversation-picker): type part of a conversation's or Neovim pane's name, `Enter` goes there |
 | `C-a C-w` | [Mission control](#mission-control): every agent at once |
 | `C-a u` / `C-a U` | Next conversation needing you / back to where the jumps started |
-| `C-a m` | Save this conversation for later (sidebar's Saved) until you reply; again: unsave it, marked read |
+| `C-a m` | Save this conversation for later (sidebar's Saved) until you reply; again: unsave it, marked read. With [conversations picked](#several-spaces-or-conversations-at-once), all of them |
 | `C-a o` | The conversation that most recently came to need you (terminal Herdr: the latest notification's pane) |
-| `C-a ;` / `C-a :` | Toggle Personal/Work / send this Space to the other one |
+| `C-a ;` / `C-a :` | Toggle Personal/Work / send this Space, or [every picked one](#several-spaces-or-conversations-at-once), to the other one |
+| `C-a D` | Close this Space (the app asks first), or ask once and close [every picked Space](#several-spaces-or-conversations-at-once) |
 | `C-a '` / `C-a "` | [Next / previous computer](#switching-computers), at the Space you last used there |
 | `C-a S-1..9`, `Ctrl+1..9`, `C-a S-←/→` | Spaces of the active environment on this computer, in sidebar order |
 | `C-a t` | Pi Tasks: a new worktree Space running Pi |
@@ -342,7 +420,8 @@ change tabs or move worktrees.
 | `C-a [` / `C-a ]` | [Back / forward](#back-and-forward) through the panes you were in, in any tab or Space |
 | `Cmd+[` / `Cmd+]`, `C-a S-↑` / `C-a S-↓` | Previous / next agent (the app's order) |
 | `C-a M-1..9` | The n-th conversation in the sidebar |
-| `C-a g` / `C-a G` / `C-a C-g` | Open / new / [remove](#removing-a-worktree) worktree (a copy of the app's dialog) |
+| `C-a g` / `C-a G` / `C-a C-g` | Open / new / [remove](#removing-a-worktree) worktree (a copy of the app's dialog); `C-a C-g` with [Spaces picked](#several-spaces-or-conversations-at-once): one dialog for their worktrees |
+| `C-a c`, `Cmd+Shift+W` | Close this pane; with [conversations picked](#several-spaces-or-conversations-at-once), ask once and close them |
 | `C-a b`, `Cmd+B` | Pin the sidebar in the right-hand panel; again: close the panel, back to the [drawer](#the-window) |
 | `C-a f` | Files in the right-hand panel; again: close the panel |
 | `C-a p` | [Review mode](#review-mode); there, `C-a p` again comes back here |

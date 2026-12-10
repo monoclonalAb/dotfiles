@@ -7,7 +7,12 @@
 //   pane-keys.next / .prev      cycle the panes of this tab (C-a Tab / C-a S-Tab)
 //   pane-keys.go:<direction>    pane.go, after showing a zoomed tab whole (C-a h/j/k/l)
 //   pane-keys.agent:<n>         the n-th conversation in the Spaces tree (C-a M-1..9)
-//   pane-keys.worktree:<action> the worktree dialog (worktree-dialog): new, open or remove (C-a G / g / C-g)
+//   pane-keys.worktree:<action> the worktree dialog (worktree-dialog): new, open or remove (C-a G / g / C-g);
+//                               remove with Spaces picked in the sidebar: one dialog
+//                               for all their worktrees (the spaces-menu mod)
+//   pane-keys.close             close the focused pane (C-a c, Cmd+Shift+W); with
+//                               conversations picked in the sidebar, ask once and
+//                               close them all (the spaces-menu dialog)
 //   pane-keys.panel:<id>        the right-hand panel on that view, or closed if it shows it
 //                               (C-a b: the sidebar, C-a f: Files; one
 //                               area on the right, so each replaces the other)
@@ -126,6 +131,16 @@ const UNZOOMED_FRAME = 32; // ms: two frames at 60 Hz
 // Sizes the shipped space menu opens the worktree dialog at.
 const WORKTREE = { new: { width: 440, height: 260 }, open: { width: 560, height: 480 }, remove: { width: 440, height: 260 } };
 
+// What the sidebar picked (spaces-tree's PICKED), and the spaces-menu dialog
+// that acts on several at once.
+const PICKED = { spaces: "spaces-tree.picked", conversations: "spaces-tree.picked-conversations" };
+const GROUP_DIALOG = { mod: "spaces-menu", kind: "dialog", width: 540, height: 400 };
+
+// The picks of `kind` still there: `live`, the ids that exist now.
+export function picksOf(value, live) {
+  return Array.isArray(value) ? value.filter((id) => typeof id === "string" && live.has(id)) : [];
+}
+
 export default class PaneKeys extends View {
   init(_props, cx) {
     this.history = []; // pane ids, most recent first
@@ -188,9 +203,16 @@ export default class PaneKeys extends View {
     }
     if (command === "worktree") {
       if (!WORKTREE[value]) throw new Error(`worktree needs new, open or remove, got ${value}`);
+      const picked = value === "remove" ? picksOf(shared(PICKED.spaces), new Set(spaces().map((s) => s.id))) : [];
+      if (picked.length) return openOverlay({ ...GROUP_DIALOG, props: { action: "remove", ids: picked } });
       const space = spaces().find((s) => s.active);
       if (!space) return;
       return openOverlay({ mod: "worktree-dialog", kind: "dialog", ...WORKTREE[value], props: { space: space.id, folder: f?.cwd ?? undefined, action: value } });
+    }
+    if (command === "close") {
+      const picked = picksOf(shared(PICKED.conversations), new Set(agents().map((a) => a.address)));
+      if (picked.length) return openOverlay({ ...GROUP_DIALOG, props: { action: "close", ids: picked } });
+      return run("pane.close", f?.pane ? { pane: f.pane } : {});
     }
     if (command === "panel") {
       const plan = panelPlan(layout(), value);

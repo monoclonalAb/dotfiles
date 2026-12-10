@@ -9,7 +9,13 @@
 // computer's conversation switches the view there.
 //
 //   spaces-env.toggle           the other environment's most recent Space
-//   spaces-env.send             move the current Space to the other environment
+//   spaces-env.send             move the current Space, or every Space picked in
+//                               the sidebar, to the other environment (C-a :)
+//   spaces-env.move:<env>=<id>,<id>  move those Spaces there (the sidebar's group bar and menu)
+//   spaces-env.close            close the current Space (the app asks), or ask
+//                               once and close every picked Space (C-a D)
+//   spaces-env.close:<id>,<id>  ask once, then close those Spaces (the group bar and menu)
+//   spaces-env.close-now:<id>,<id>  close them without asking (what the question runs)
 //   spaces-env.select:<n>       the n-th Space the sidebar shows (1-9)
 //   spaces-env.next / .prev     the next / previous one the sidebar shows
 //   spaces-env.machine          the next connected computer, at the Space last used there
@@ -27,12 +33,17 @@
 // (herdr-app do spaces-env.assign there). localStorage "owners" keeps what each
 // said last, so a move made here while that app was not listening stays.
 //
+// Picks: Spaces Shift- or Cmd-clicked in the sidebar are the shared
+// "spaces-tree.picked" (ids in the sidebar's order), which spaces-tree keeps
+// only while they show. C-a : and C-a D act on them in place of the current
+// Space; acting on a group drops the picks.
+//
 // The highlight slides to the active environment (natively, on a spring); it
 // needs both labels' widths, so until they are measured the label is lit itself.
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, machines, run, exec, notify, theme, settings, shared, setShared, nextCommand, window } from "herdr";
+import { spaces, machines, agents, run, exec, notify, openOverlay, theme, settings, shared, setShared, nextCommand, window } from "herdr";
 
 // --- Rules (pure; tested by lib/herdr-app-mods) ------------------------------
 // Personal/Work environments for Spaces: the rules of the terminal Herdr
@@ -151,6 +162,41 @@ export function planSend(state, order, id) {
   return { state: next, src, dest, remaining };
 }
 
+// Move several Spaces to `dest` (the sidebar's group bar). Only the Space you
+// are in (`current`) changes where you are, as with planSend: stay in its
+// environment at its most recent Space left (remaining), else follow it.
+export function planMove(state, order, ids, dest, current) {
+  const moved = [...new Set(ids)].filter((id) => (state.assign[id] ?? DEFAULT_ENV) !== dest);
+  // Backwards, so the first id ends up the most recent there.
+  const next = [...moved].reverse().reduce((s, id) => assign(s, id, dest), state);
+  if (!moved.includes(current)) return { state: next, moved, dest, remaining: null };
+  const src = state.assign[current] ?? DEFAULT_ENV;
+  const remaining = pickTarget(next, src, order);
+  return { state: { ...next, active: remaining ? src : dest }, moved, dest, remaining };
+}
+
+// The question before closing several Spaces at once: which ones (`names`, at
+// most five, then how many more) and what it ends, from their conversations'
+// dots (next-agent's), the busy and unread ones named.
+export function closeQuestion(names, dots) {
+  const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const and = (list) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}` : list[0] ?? "");
+  const tally = (d) => dots.filter((x) => x === d).length;
+  const busy = and([[tally("blocked"), "needs you", "need you"], [tally("review"), "unread", "unread"], [tally("working"), "working", "working"]]
+    .filter(([k]) => k > 0).map(([k, one, many]) => n(k, one, many)));
+  const which = names.length > 5 ? and([...names.slice(0, 5), `${names.length - 5} more`]) : and(names);
+  const ends = dots.length ? ` Ends ${n(dots.length, "conversation")}${busy ? `: ${busy}` : ""}.` : "";
+  return { title: `Close ${n(names.length, "Space")}?`, detail: `${which}.${ends} Their folders and branches stay.` };
+}
+
+// The order to close a group in: the Space you are in last, so the app does not
+// show each of the others on the way.
+export const closeOrder = (ids, current) => [...ids.filter((id) => id !== current), ...ids.filter((id) => id === current)];
+
+// A conversation's dot, as the sidebar shows it: next-agent's, else the app's status.
+export const dotOf = (a, dots = {}) => dots[a.address]
+  ?? (a.status === "blocked" ? "blocked" : a.status === "done" ? "review" : a.status === "working" ? "working" : "idle");
+
 // The person focused a Space: it becomes its environment's most recent and its
 // computer's last one, and the active environment and computer follow it.
 export function planFocused(state, id) {
@@ -231,6 +277,10 @@ export function planMachine(state, order, computers, { step = 1, to } = {}) {
 export const KEY = "spaces-env";
 // The Spaces tree publishes every Space id in its display order.
 const ORDER = "spaces-tree.order";
+// The Spaces picked in the sidebar (see Picks above).
+export const PICKED = "spaces-tree.picked";
+// The app's own question, and its size here.
+const CONFIRM = { mod: "confirm", kind: "dialog", width: 440, height: 200 };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Another computer's app state, from its home; how often it is read.
@@ -330,6 +380,34 @@ export default class SpacesEnv extends View {
     return { state, order, current };
   }
 
+  // The live Spaces among `list` ("<id>,<id>"), in its order.
+  live(list) {
+    const ids = new Set(spaces().map((s) => s.id));
+    return list.split(",").filter((id) => ids.has(id));
+  }
+
+  // The Spaces picked in the sidebar that are still there.
+  picks() {
+    const list = shared(PICKED);
+    return Array.isArray(list) ? this.live(list.filter((id) => typeof id === "string" && !id.includes(",")).join(",")) : [];
+  }
+
+  unpick() {
+    if ((shared(PICKED) ?? []).length) setShared(PICKED, []);
+  }
+
+  // Several Spaces to `env` (planMove), telling other computers' apps.
+  moveGroup(ids, env, state, here, current) {
+    this.unpick();
+    const plan = planMove(state, here, ids, env, current);
+    if (!plan.moved.length) return;
+    setShared(KEY, plan.state);
+    for (const id of plan.moved) this.tell(id, env);
+    const what = plan.moved.length === 1 ? spaces().find((s) => s.id === plan.moved[0])?.name ?? plan.moved[0] : `${plan.moved.length} Spaces`;
+    notify({ title: `Sent ${what} to ${title(env)}`, level: "info", timeout: 2500 });
+    if (plan.remaining) this.select(plan.remaining, plan.state);
+  }
+
   select(id, state, label) {
     run("space.select", { id });
     const s = spaces().find((x) => x.id === id);
@@ -367,6 +445,8 @@ export default class SpacesEnv extends View {
       setShared(KEY, plan.state);
       if (!plan.target) return notify({ title: `${machineTitle(plan.dest)} has no Spaces`, body: "Click New space there in the sidebar.", level: "info" });
       this.select(plan.target, plan.state, machineTitle(plan.dest));
+    } else if (command === "send" && this.picks().length) {
+      this.moveGroup(this.picks(), other(state.active), state, here, current);
     } else if (command === "send") {
       if (!current) return notify({ title: "No current Space to send", level: "warning" });
       const plan = planSend(state, here, current);
@@ -377,6 +457,22 @@ export default class SpacesEnv extends View {
       }
       notify({ title: `Sent ${name(current)} to ${title(plan.dest)}`, level: "info", timeout: 2500 });
       this.select(plan.remaining, plan.state);
+    } else if (command === "move") {
+      const at = value.indexOf("=");
+      const env = value.slice(0, at);
+      if (at < 0 || !ENVS.includes(env)) throw new Error(`move needs <env>=<space id>,<space id>, got ${value}`);
+      this.moveGroup(this.live(value.slice(at + 1)), env, state, here, current);
+    } else if (command === "close") {
+      const ids = value ? this.live(value) : this.picks();
+      // Nothing picked: the app's own close of the Space you are in, as the key did.
+      if (!value && !ids.length) return run("space.close", current ? { id: current } : {});
+      if (!ids.length) return;
+      const dots = shared("next-agent.dots") ?? {};
+      const q = closeQuestion(ids.map(name), agents().filter((a) => ids.includes(a.space)).map((a) => dotOf(a, dots)));
+      openOverlay({ ...CONFIRM, props: { title: q.title, detail: q.detail, command: { name: `${KEY}.close-now:${ids.join(",")}` } } });
+    } else if (command === "close-now") {
+      for (const id of closeOrder(this.live(value), current)) run("space.close", { id, confirmed: true });
+      this.unpick();
     } else if (command === "select" || command === "next" || command === "prev") {
       const shown = visible(state, order, current);
       if (!shown.length) return;
