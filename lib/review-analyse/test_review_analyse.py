@@ -839,6 +839,30 @@ class ReviewAnalyse(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["status"], "done", result.stderr.decode())
         self.assertTrue(self.mine()[0]["body"].startswith("---"))
 
+    def test_a_draft_another_post_sent_is_not_sent_again(self):
+        self.github()
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-c", "--draft", json.dumps(self.RANGE)))
+        answer = self.finished(self.submit(op="op-2", event="COMMENT"))
+        self.assertEqual(answer["status"], "done")
+        self.assertEqual(sorted(answer["drafts"]), ["d-old", "d-range", "d-reply"], "all three are on GitHub now")
+        bodies = [c["body"] for r in self.mine() for c in r["comments"]]
+        self.assertEqual(sum("d-range -->" in b for b in bodies), 1)
+        # The same draft edited since is a new comment.
+        edited = {**self.RANGE, "body": "These three lines, again"}
+        self.finished(self.run_command("post", LINK, self.SNAP, "--op", "op-e", "--draft", json.dumps(edited)))
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 2)
+
+    def test_a_draft_whose_earlier_post_lost_its_answer_waits_for_that_post(self):
+        self.github(lose="addPullRequestReview")
+        line = ["post", LINK, self.SNAP, "--draft", json.dumps(self.RANGE)]
+        self.assertEqual(self.run_command(*line, "--op", "op-c").returncode, 1)
+        for again in (self.run_command(*line, "--op", "op-c2"), self.submit(op="op-2")):
+            answer = self.finished(again)
+            self.assertEqual(answer["status"], "unsettled")
+            self.assertIn("d-range", answer["message"])
+        self.assertEqual(sum("d-range -->" in c["body"] for r in self.mine() for c in r["comments"]), 1)
+        self.assertEqual(self.finished(self.run_command(*line, "--op", "op-c"))["status"], "done", "the first post finishes it")
+
     def test_drafts_that_are_not_drafts_are_refused_before_anything_is_recorded(self):
         self.github()
         for bad in ([{"id": "x", "body": ""}], [{"id": "x", "body": "b", "path": "a", "side": "UP", "line": 3}],
