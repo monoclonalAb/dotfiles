@@ -722,8 +722,9 @@ The groups:
 `review` layout. `C-a p` there brings back the `eric` layout. The
 [Review mode plan](plans/active/2026-11-25-review-mode.md) builds it in steps;
 so far it lists your pull requests and shows one's description with an
-overview by an agent, its diff (file by file, or as a guided tour) and checks,
-with a checklist of the review beside them. It looks like the
+overview by an agent, its diff (file by file, or as a guided tour) with its
+review threads, and checks, with a checklist of the review beside them; you
+can write draft comments, which stay on this Mac for now. It looks like the
 `eric` layout: the same frosted window, a top bar drawn like the tab bar with
 the pull request's tabs as its pills, the sidebar's card, headings and rows on
 either side, and a pane's card with a pane header in the middle. Its design is
@@ -754,7 +755,13 @@ the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
    shows part 1 of 6: its title, why its hunks go together, what to check, and
    the hunks themselves, from any files. `j`/`k` (or **Previous** and **Next
    part**) move through the parts, and each one shown counts as seen.
-5. 10:08: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
+5. 10:06: back in **Files**, `alice`'s thread sits under line 11 of
+   `src/review/queue.ts`. A click on it opens a panel under the diff with her
+   comments and a box for your reply; typing saves it as a draft. A click on
+   line 42, then Shift and a click on line 44, opens the panel on lines 42-44
+   for a comment of your own. Each draft shows under its line, and the
+   checklist counts them. Nothing is sent to GitHub.
+6. 10:08: `C-a p` again (or **Agents** at the right of the top bar). You are back in `fix login`, `dotfiles` is still
    folded and the panel still shows Files. Next time, `#42` is still open.
 
 The list is GitHub's pull request search, as `gh search prs --state=open
@@ -802,6 +809,19 @@ for a big one; later ones fetch only what is new. The cache can be deleted at
 any time. Viewed ticks are saved in the pull request's state file (below), per
 snapshot, so a new snapshot starts unticked.
 
+The pull request's **review threads** come with the snapshot, from
+[`bin/review-analyse threads`](../bin/review-analyse) (a GraphQL query, never a
+change): each sits as one line under the line it is on, marked resolved or
+outdated. A thread made on an older commit, or on the whole file, sits at the
+top of its file. A file too large to show shows no threads. A click opens the **comment panel** under the diff: the
+thread's comments and a box for a reply. A click on a line opens it on that
+line, and Shift with a click on another line of the same hunk and side makes
+a range. What you type is a **draft**, saved in the state file a moment after
+you stop typing (and when the panel closes or the layout switches), and shown
+under its line; emptying the box or **Delete draft** removes it. Drafts belong
+to the snapshot they were written on. Posting them is a later step of the
+plan.
+
 Once the snapshot is in, [`bin/review-analyse tour`](../bin/review-analyse)
 asks an agent for its **tour**: Pi with GPT-6.2 Sol and no tools at all, so
 nothing in the pull request can make it run a command. Its prompt holds the
@@ -841,7 +861,10 @@ which `review-nav` sets and the other two show, as with its snapshot
 (`review-mode.tab`) and part of the tour shown (`review-mode.part`), which any
 of them can change. A click on **Write the tour** is passed to `review-nav` as
 `review-mode.ask-tour`, so only `review-nav` starts tours. A click on **Viewed** above the diff is passed to `review-nav` as
-`review-mode.toggle`, so only `review-nav` writes the state file. `review-nav`
+`review-mode.toggle`, so only `review-nav` writes Viewed ticks; `review-page`
+writes the drafts, shares them as `review-mode.drafts`, and keeps what the
+comment panel shows in `review-mode.subject`. The threads are
+`review-mode.threads`, read by `review-nav`. `review-nav`
 takes the keyboard when Review mode opens: `j`/`k` or the arrows move, `Enter`
 opens, and on the open pull request goes to its files; it ignores any
 key with Ctrl, Alt, Cmd or Shift, so chords reach their bindings. `C-a p` is
@@ -869,8 +892,13 @@ own storage, which is per mod and props.
 - **`pr`:** the pull request's link, `https://github.com/<owner>/<repo>/pull/<number>`.
   A file whose `pr` does not match its path is ignored.
 - **`snapshots`:** an object keyed by snapshot id. Each value holds what was
-  recorded while reviewing that snapshot: Viewed files, marks on findings and
-  draft comments, each added by its own step of the plan.
+  recorded while reviewing that snapshot: `viewed` (paths), `drafts`, and
+  marks on findings, each added by its own step of the plan. A draft is
+  `{ id, path, side, line, start_line, thread, body, updated }`: `side` is
+  `RIGHT` for the new lines and `LEFT` for the removed ones, `start_line` is
+  null unless it covers several lines, and `thread` is the review thread a
+  reply answers; a reply keeps its thread's path, and its `side`, `line` and
+  `start_line` are null.
 - **Snapshot id:** `<head commit>:<merge-base commit>:<base branch>`, full
   hashes, as `bin/review-analyse snapshot` pins them. Branch names cannot
   contain `:`, so the id splits unambiguously, and a pull request moved to
@@ -878,7 +906,8 @@ own storage, which is per mod and props.
 - **Writing:** read the file, change only your own part, keep keys you do not
   know, and save with `writeTextFile(path, text, expected)` using the text you
   read as `expected`. If another view saved first, the write is refused: read
-  again and re-apply only your change.
+  again and re-apply only your change. `review-nav` writes `viewed` and
+  `review-page` writes `drafts` this way.
 - **Size:** under 1 MiB, the most `readTextFile` reads. A save that would make
   it larger is not written; the mod says so and keeps the change on screen.
 

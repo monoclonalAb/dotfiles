@@ -32,6 +32,10 @@ if state.get("fail"):
 if sys.argv[1:3] == ["pr", "view"]:
     print(json.dumps(state["pr"]))
     sys.exit(0)
+if sys.argv[1:3] == ["api", "graphql"]:
+    after = next((a[len("after="):] for a in sys.argv if a.startswith("after=")), "")
+    print(json.dumps(state["graphql"][after]))
+    sys.exit(0)
 sys.stderr.write("fake gh: unexpected %r\\n" % sys.argv[1:])
 sys.exit(2)
 """
@@ -512,6 +516,68 @@ class ReviewAnalyse(unittest.TestCase):
         result = self.run_command("tour", LINK, snap)
         self.assertEqual(result.returncode, 1)
         self.assertIn("429 rate limited", result.stderr.decode())
+
+    # Review threads.
+
+    HEAD, OTHER = "a" * 40, "c" * 40
+
+    @classmethod
+    def node(cls, id, path, line, side="RIGHT", start=None, original=None, original_start=None, on=None, made_on=None,
+             subject="LINE", comments=1, state="SUBMITTED", body="Looks off.", resolved=False):
+        return {
+            "id": id, "isResolved": resolved, "isOutdated": on != cls.HEAD, "path": path, "line": line, "startLine": start,
+            "originalLine": original, "originalStartLine": original_start, "diffSide": side, "startDiffSide": side if start else None,
+            "subjectType": subject, "comments": {"totalCount": comments, "nodes": [{
+                "id": f"{id}-c{i}", "databaseId": 100 + i, "author": {"login": "alice"} if i == 0 else None, "body": body,
+                "createdAt": "2026-12-01T10:00:00Z", "url": f"https://github.com/example/app/pull/7#c{i}", "state": state,
+                "commit": {"oid": on or cls.OTHER}, "originalCommit": {"oid": made_on or cls.OTHER},
+            } for i in range(min(comments, 2))]},
+        }
+
+    def graphql_pages(self, *pages):
+        """GitHub's review threads in pages, each after the previous one's cursor."""
+        answers = {}
+        for i, nodes in enumerate(pages):
+            more = i + 1 < len(pages)
+            answers["" if i == 0 else f"page{i}"] = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+                "totalCount": sum(map(len, pages)), "pageInfo": {"hasNextPage": more, "endCursor": f"page{i + 1}" if more else None},
+                "nodes": nodes}}}}}
+        (self.home / "gh.json").write_text(json.dumps({"graphql": answers}))
+
+    def test_review_threads_are_placed_on_the_snapshot_and_every_page_is_read(self):
+        H, O = self.HEAD, self.OTHER
+        self.graphql_pages(
+            [self.node("now", "a.txt", 3, on=H, made_on=O, comments=105, state="PENDING", body="x" * 9000),
+             self.node("made-here", "a.txt", None, original=4, original_start=2, on=O, made_on=H)],
+            [self.node("elsewhere", "b.txt", None, original=9, on=O, made_on=O),
+             self.node("whole-file", "b.txt", None, subject="FILE", on=H, made_on=H),
+             self.node("stale-start", "c.txt", 33, start=83, on=H),
+             self.node("removed", "c.txt", 5, side="LEFT", start=4, on=H, resolved=True)],
+        )
+        answer, _ = self.answer("threads", LINK, f"{H}:{'b' * 40}:main")
+        anchors = {t["id"]: t["anchor"] for t in answer["threads"]}
+        self.assertEqual(anchors, {
+            "now": {"side": "RIGHT", "line": 3, "start_line": None},
+            "made-here": {"side": "RIGHT", "line": 4, "start_line": 2},
+            "elsewhere": None,
+            "whole-file": None,
+            "stale-start": {"side": "RIGHT", "line": 33, "start_line": None},
+            "removed": {"side": "LEFT", "line": 5, "start_line": 4},
+        })
+        now = answer["threads"][0]
+        self.assertEqual((now["outdated"], now["more_comments"], len(now["comments"][0]["body"])), (False, 103, 8000))
+        self.assertEqual([(c["author"], c["pending"], c["database_id"]) for c in now["comments"]], [("alice", True, 100), ("ghost", True, 101)])
+        self.assertTrue(answer["threads"][3]["file"])
+        self.assertTrue(answer["threads"][5]["resolved"])
+        self.assertEqual(answer["more"], 0)
+
+        calls = [json.loads(line) for line in (self.home / "gh.log").read_text().splitlines()]
+        self.assertEqual([next((a for a in c if a.startswith("after=")), None) for c in calls], [None, "after=page1"])
+        for call in calls:
+            self.assertEqual(call[:2], ["api", "graphql"])
+            query = next(a for a in call if a.startswith("query="))
+            self.assertTrue(query.startswith("query=query("), "only a query")
+            self.assertNotIn("mutation", query)
 
     def test_mistakes_say_what_went_wrong(self):
         result = self.run_command("snapshot", "not a link")

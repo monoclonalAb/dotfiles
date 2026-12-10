@@ -10,12 +10,15 @@
 // review-nav shares the open pull request ("review-mode.open"), its snapshot
 // ("review-mode.snapshot"), the picked file ("review-mode.file"), the tab
 // ("review-mode.tab"), the snapshot's tour ("review-mode.tour") and the part
-// of it shown ("review-mode.part"). The diff comes from the snapshot, never
-// from the branch as it is now, in pieces of at most 2000 lines
-// (bin/review-analyse).
+// of it shown ("review-mode.part"), and the review threads
+// ("review-mode.threads"). This mod keeps the draft comments: their part of
+// the pull request's state file, the drafts read from it
+// ("review-mode.drafts") and what the comment panel shows
+// ("review-mode.subject"). The diff comes from the snapshot, never from the
+// branch as it is now, in pieces of at most 2000 lines (bin/review-analyse).
 
 import { View, div, svg, uniform_list } from "gpui-kit";
-import { h_flex, v_flex, TextView } from "gpui-base";
+import { h_flex, v_flex, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, exec, home, props, readTextFile, run, settings, setShared, shared, theme, writeTextFile } from "herdr";
 
 // The sidebar's greys one step toward the text colour, so small text reads
@@ -54,6 +57,8 @@ async function writeIcons() {
 const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
 const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
 const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
+const THREADS = "review-mode.threads", DRAFTS = "review-mode.drafts", SUBJECT = "review-mode.subject";
+const SAVE_AFTER = 500; // ms without typing before a draft is saved
 const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once
 const PAD = 20; // the page's side margin
@@ -148,6 +153,133 @@ export function numbered(lines) {
   });
 }
 
+// The pull request's state file (docs/HERDR-APP.md, "State of a pull
+// request's review"), as review-nav reads it (copied: a mod cannot import
+// another's file). Drafts are this mod's part of it, per snapshot: { id,
+// path, side ("RIGHT" for the new lines, "LEFT" for the old), line,
+// start_line (null unless a range), thread (the one a reply answers, else
+// null), body, updated }.
+export const MAX_STATE = 1 << 20;
+const PR_LINK = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)$/i;
+const samePr = (a, b) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+
+// UTF-8 bytes of a string: the app's engine has no TextEncoder.
+export function utf8Bytes(text) {
+  let bytes = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+export function statePath(home, link) {
+  const [, owner, repo, number] = PR_LINK.exec(link) ?? [];
+  if (!number) throw new Error(`not a pull request link: ${link}`);
+  return `${home}/.local/state/herdr-review/${owner.toLowerCase()}/${repo.toLowerCase()}/${number}.json`;
+}
+
+function parseState(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+export function draftsIn(text, link, snapshot) {
+  const state = text ? parseState(text) : null;
+  if (!state || !samePr(state.pr, link)) return [];
+  const drafts = state.snapshots?.[snapshot]?.drafts;
+  return Array.isArray(drafts) ? drafts.filter((d) => typeof d?.id === "string" && typeof d.body === "string") : [];
+}
+
+// The file's text with one edit to a snapshot's drafts, everything else as
+// it was: { put: draft } replaces the draft with its id, or adds it; { remove:
+// id } drops it.
+export function withDraft(text, link, snapshot, edit) {
+  const state = text ? parseState(text) : { pr: link, snapshots: {} };
+  if (!state || typeof state !== "object") throw new Error("the review's state file is not readable JSON");
+  if (!samePr(state.pr, link)) throw new Error("the review's state file belongs to another pull request");
+  const snapshots = { ...(state.snapshots ?? {}) };
+  const drafts = draftsIn(text, link, snapshot);
+  const at = drafts.findIndex((d) => d.id === (edit.put?.id ?? edit.remove));
+  if (edit.put && at >= 0) drafts[at] = edit.put;
+  else if (edit.put) drafts.push(edit.put);
+  else if (at >= 0) drafts.splice(at, 1);
+  snapshots[snapshot] = { ...(snapshots[snapshot] ?? {}), drafts };
+  return JSON.stringify({ ...state, snapshots }, null, 1);
+}
+
+// Saves one edit: read, change, write only if nobody saved in between; if
+// someone did (review-nav's Viewed ticks, or another view's drafts), read
+// their save and re-apply just this edit. Resolves with the snapshot's
+// drafts as saved. disk: { read(path), write(path, text, expected) }.
+export async function saveDraft(disk, home, link, snapshot, edit) {
+  const file = statePath(home, link);
+  for (let attempt = 0; ; attempt++) {
+    const before = await disk.read(file);
+    const after = withDraft(before, link, snapshot, edit);
+    if (utf8Bytes(after) > MAX_STATE) throw new Error("the review's state file would pass 1 MiB; draft not saved");
+    try {
+      await disk.write(file, after, before);
+      return draftsIn(after, link, snapshot);
+    } catch (e) {
+      if (attempt >= 2) throw e;
+    }
+  }
+}
+
+const sideKeys = (row) => (row.kind === "add" ? [`RIGHT:${row.new}`] : row.kind === "del" ? [`LEFT:${row.old}`]
+  : row.kind === "same" ? [`RIGHT:${row.new}`, `LEFT:${row.old}`] : []);
+
+// The diff's rows with this file's review threads and drafts after the line
+// each is on (its side and line, as GitHub counts them), a reply draft after
+// its thread, and the threads not on the snapshot's lines (or whose thread
+// is gone) first. Each row also gets the number of its hunk: a range of
+// lines stays in one.
+export function withMarkers(rows, path, threads, drafts) {
+  const mine = (threads ?? []).filter((t) => t.path === path);
+  const placed = new Map();
+  const put = (key, markers) => placed.set(key, [...(placed.get(key) ?? []), ...markers]);
+  const first = [];
+  for (const t of mine) {
+    const markers = [{ kind: "thread", thread: t }, ...(drafts ?? []).filter((d) => d.thread === t.id).map((draft) => ({ kind: "draft", draft }))];
+    if (t.anchor) put(`${t.anchor.side}:${t.anchor.line}`, markers);
+    else first.push(...markers);
+  }
+  for (const d of drafts ?? []) {
+    if (d.path !== path || (d.thread && mine.some((t) => t.id === d.thread))) continue;
+    if (d.thread) first.push({ kind: "draft", draft: d });
+    else put(`${d.side}:${d.line}`, [{ kind: "draft", draft: d }]);
+  }
+  const out = [...first];
+  let hunk = -1;
+  for (const row of rows) {
+    if (row.kind === "hunk") hunk += 1;
+    out.push({ ...row, hunk });
+    for (const key of sideKeys(row)) {
+      if (placed.has(key)) { out.push(...placed.get(key)); placed.delete(key); }
+    }
+  }
+  return out;
+}
+
+// What the comment panel shows: lines of a file ({ kind: "line", pr,
+// snapshot, path, side, line, start_line }) or a review thread ({ kind:
+// "thread", pr, snapshot, path, thread }). One draft per lines, one reply
+// draft per thread.
+export const subjectKey = (s) => (s ? JSON.stringify([s.pr, s.snapshot, s.kind, s.path, s.side, s.line, s.start_line ?? null, s.thread ?? null]) : null);
+
+export function draftOf(subject, drafts) {
+  if (!subject) return null;
+  return (drafts ?? []).find((d) => (subject.kind === "thread" ? d.thread === subject.thread
+    : !d.thread && d.path === subject.path && d.side === subject.side && d.line === subject.line && (d.start_line ?? null) === (subject.start_line ?? null))) ?? null;
+}
+
+// Whether a diff row is one of the subject's lines.
+const covers = (subject, row, path) => subject?.kind === "line" && subject.path === path
+  && sideKeys(row).some((key) => {
+    const [side, n] = key.split(":");
+    return side === subject.side && Number(n) <= subject.line && Number(n) >= (subject.start_line ?? subject.line);
+  });
+
 export default class ReviewPage extends View {
   init(_props, cx) {
     this.bar = props()?.part === "bar";
@@ -156,6 +288,19 @@ export default class ReviewPage extends View {
     this.part = null; // the shown part's hunks: { key, rows, loading, error }
     this.guideHeight = 0;
     this.icons = false;
+    if (!this.bar) {
+      // The comment box, bound to one subject's draft at a time (this.bound).
+      this.text = TextareaState.new({ placeholder: "Leave a comment" });
+      this.text.set_auto_grow(3, 10);
+      this.text.on("change", (_e, cx) => this.typed(cx));
+      this.text.on("blur", (_e, cx) => this.flush(cx));
+      this.bound = null; // { key, draft }
+      this.edits = 0;
+      this.savedEdits = 0;
+      // Back after a layout switch: the panel shows the same draft again.
+      const subject = shared(SUBJECT), kept = shared(DRAFTS);
+      if (subject && kept?.pr === subject.pr && kept.snapshot === subject.snapshot) this.bind(subject, kept.drafts);
+    }
     if (this.bar || checking() || !cx) return;
     cx.spawn(async (cx) => {
       try {
@@ -211,6 +356,138 @@ export default class ReviewPage extends View {
       part.loading = false;
       cx.notify();
     });
+  }
+
+  // The snapshot's drafts, read from the state file into DRAFTS.
+  loadDrafts(link, snapshot, cx) {
+    this.loadingDrafts = `${link}\n${snapshot}`;
+    cx.spawn(async (cx) => {
+      const text = await readTextFile(statePath(home(), link)).catch(() => null);
+      this.loadingDrafts = null;
+      const drafts = draftsIn(text, link, snapshot);
+      setShared(DRAFTS, { pr: link, snapshot, drafts });
+      const subject = shared(SUBJECT);
+      if (subject?.pr === link && subject.snapshot === snapshot && this.bound?.key !== subjectKey(subject)) this.bind(subject, drafts);
+      cx.notify();
+    });
+  }
+
+  draftsNow(link, snapshot) {
+    const kept = shared(DRAFTS);
+    return kept?.pr === link && kept.snapshot === snapshot ? kept.drafts : null;
+  }
+
+  // Opens the panel on a subject, with its draft in the box; `carry` keeps
+  // the box and moves its draft there (a line made a range).
+  select(subject, cx, carry = false) {
+    if (this.bound?.key === subjectKey(subject)) {
+      if (subjectKey(shared(SUBJECT)) !== this.bound.key) setShared(SUBJECT, subject);
+      this.text.focus();
+      cx.notify();
+      return;
+    }
+    if (carry && this.bound) {
+      setShared(SUBJECT, subject);
+      this.bound.key = subjectKey(subject);
+      this.edits += 1;
+      this.flush(cx);
+      cx.notify();
+      return;
+    }
+    this.flush(cx);
+    setShared(SUBJECT, subject);
+    this.bind(subject, this.draftsNow(subject.pr, subject.snapshot) ?? []);
+    this.text.focus();
+    cx.notify();
+  }
+
+  bind(subject, drafts) {
+    const draft = draftOf(subject, drafts);
+    this.bound = { key: subjectKey(subject), draft: draft?.id ?? null };
+    this.binding = true;
+    this.text.set_value(draft?.body ?? "");
+    this.binding = false;
+    this.edits = this.savedEdits = 0;
+  }
+
+  // Typing saves the draft once it pauses.
+  typed(cx) {
+    if (this.binding || !this.bound || this.bound.key !== subjectKey(shared(SUBJECT))) return;
+    const edit = ++this.edits;
+    cx.timer.after(SAVE_AFTER, (cx) => { if (this.edits === edit) this.flush(cx); });
+  }
+
+  // Saves the box's text as the subject's draft; an empty box removes it.
+  flush(cx) {
+    const subject = shared(SUBJECT);
+    if (!this.bound || this.bound.key !== subjectKey(subject) || this.edits === this.savedEdits) return;
+    this.savedEdits = this.edits;
+    const body = this.text.value();
+    let edit;
+    if (!body.trim()) {
+      if (!this.bound.draft) return;
+      edit = { remove: this.bound.draft };
+      this.bound.draft = null;
+    } else {
+      const id = this.bound.draft ?? `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      this.bound.draft = id;
+      edit = { put: {
+        id, path: subject.path, side: subject.side ?? null, line: subject.line ?? null, start_line: subject.start_line ?? null,
+        thread: subject.kind === "thread" ? subject.thread : null, body, updated: new Date().toISOString(),
+      } };
+    }
+    // Shown at once, so the box finds it again before the save is back.
+    const now = this.draftsNow(subject.pr, subject.snapshot) ?? [];
+    setShared(DRAFTS, { pr: subject.pr, snapshot: subject.snapshot, drafts: draftsIn(withDraft(JSON.stringify({ pr: subject.pr, snapshots: { [subject.snapshot]: { drafts: now } } }), subject.pr, subject.snapshot, edit), subject.pr, subject.snapshot) });
+    this.save(subject.pr, subject.snapshot, edit, cx);
+  }
+
+  // One save at a time, in order.
+  save(link, snapshot, edit, cx) {
+    const before = this.saving ?? Promise.resolve();
+    let done;
+    const saving = new Promise((resolve) => { done = resolve; });
+    this.saving = saving;
+    cx.spawn(async (cx) => {
+      await before;
+      try {
+        const drafts = await saveDraft({ read: readTextFile, write: writeTextFile }, home(), link, snapshot, edit);
+        // A later edit, already on screen, is still being saved.
+        if (this.saving === saving) setShared(DRAFTS, { pr: link, snapshot, drafts });
+        this.saveError = null;
+      } catch (e) {
+        this.saveError = String(e?.message ?? e).split("\n")[0];
+        this.loadDrafts(link, snapshot, cx); // the file as it is, not as shown
+      }
+      done();
+      if (this.saving === saving) this.saving = null;
+      cx.notify();
+    });
+  }
+
+  // Removes the shown draft.
+  discard(cx) {
+    const subject = shared(SUBJECT);
+    if (!this.bound?.draft || !subject) return;
+    this.save(subject.pr, subject.snapshot, { remove: this.bound.draft }, cx);
+    this.bound.draft = null;
+    this.binding = true;
+    this.text.set_value("");
+    this.binding = false;
+    this.edits = this.savedEdits = 0;
+    cx.notify();
+  }
+
+  closePanel(cx) {
+    this.flush(cx);
+    setShared(SUBJECT, null);
+    cx.notify();
+  }
+
+  // A layout switch closes this view: the last words typed are saved first.
+  async close(cx) {
+    if (this.text) this.flush(cx);
+    await this.saving;
   }
 
   render(cx) {
@@ -375,28 +652,108 @@ export default class ReviewPage extends View {
     }
     if (this.diff?.key !== `${file.snapshot}\n${file.path}`) this.more(file, cx);
     const diff = this.diff;
-    const rows = numbered(diff.lines);
+    const said = shared(THREADS);
+    const threads = said?.status === "ready" && said.pr === file.pr && said.snapshot === file.snapshot ? said.threads : [];
+    const drafts = this.draftsNow(file.pr, file.snapshot);
+    if (!drafts && this.loadingDrafts !== `${file.pr}\n${file.snapshot}`) this.loadDrafts(file.pr, file.snapshot, cx);
+    const rows = withMarkers(numbered(diff.lines), file.path, threads, drafts);
+    const subject = shared(SUBJECT);
+    const open = subject?.pr === file.pr && subject.snapshot === file.snapshot && subject.path === file.path ? subject : null;
     const count = rows.length + (diff.more || diff.loading || diff.error ? 1 : 0);
+    const keyOf = (i) => {
+      const row = rows[i];
+      if (!row) return `${diff.key}\nmore`;
+      return row.kind === "thread" ? `${diff.key}\nthread\n${row.thread.id}` : row.kind === "draft" ? `${diff.key}\ndraft\n${row.draft.id}` : `${diff.key}\n${i}`;
+    };
     // Rows can't hold click handlers (the app throws); the list's own
     // on_item_click gets the clicked row's key.
-    const list = this.height > 0 && uniform_list("review-diff-lines", count, (i) => (i < rows.length ? `${diff.key}\n${i}` : `${diff.key}\nmore`), (range) => {
+    const list = this.height > 0 && uniform_list("review-diff-lines", count, keyOf, (range) => {
       const out = [];
       for (let i = range.start; i < range.end; i++) {
         const row = rows[i];
         if (!row) {
           out.push(h_flex().id(`diff-more-${i}`).h(ROW).px(12).items_center().cursor_pointer()
             .child(div().text_size(12).text_color(diff.error ? t.blocked : t.accent).child(diff.error ?? (diff.loading ? "Loading…" : "Load 2000 more lines"))));
-        } else out.push(diffRow(t, row, `diff-${i}`));
+        } else out.push(diffRow(t, row, `diff-${i}`, covers(open, row, file.path) || (open?.kind === "thread" && row.thread?.id === open.thread)));
       }
       return out;
-    }).on_item_click((key, cx) => { if (key.endsWith("\nmore")) { this.more(file, cx); cx.notify(); } }).h(Math.max(0, this.height));
+    }).on_item_click((key, cx) => this.clicked(key, rows, file, cx)).h(Math.max(0, this.height));
+    const panel = open ? this.renderPanel(t, open, threads) : null;
     return v_flex().flex_1().min_h(0).child(header)
-      .child(div().id("review-diff-box").flex_1().min_h(0).overflow_hidden().rounded_bl(8).rounded_br(8)
+      .child(div().id("review-diff-box").flex_1().min_h(0).overflow_hidden().when(!panel, (el) => el.rounded_bl(8).rounded_br(8))
+        // A Shift held as a line is pressed makes a range of the click.
+        .on_mouse_down("left", (e) => { this.shift = !!e?.modifiers?.shift; })
         .on_size_change((size, cx) => {
           const height = size.height / (settings().zoom ?? 1);
           if (Math.abs(height - this.height) > 0.5) { this.height = height; cx.notify(); }
         })
-        .when(!!list, (el) => el.child(list)));
+        .when(!!list, (el) => el.child(list)))
+      .when(!!panel, (el) => el.child(panel));
+  }
+
+  // A click in the diff: a line opens the panel on it (with Shift, from the
+  // line already open, in the same hunk and side, to it); a thread or a
+  // draft opens the panel on it.
+  clicked(key, rows, file, cx) {
+    if (key.endsWith("\nmore")) { this.more(file, cx); cx.notify(); return; }
+    const parts = key.split("\n");
+    const base = { pr: file.pr, snapshot: file.snapshot, path: file.path };
+    if (parts[parts.length - 2] === "thread") {
+      const row = rows.find((r) => r.thread?.id === parts[parts.length - 1]);
+      if (row) this.select({ ...base, kind: "thread", thread: row.thread.id }, cx);
+      return;
+    }
+    if (parts[parts.length - 2] === "draft") {
+      const d = rows.find((r) => r.draft?.id === parts[parts.length - 1])?.draft;
+      if (d?.thread) this.select({ ...base, kind: "thread", thread: d.thread }, cx);
+      else if (d) this.select({ ...base, kind: "line", side: d.side, line: d.line, start_line: d.start_line ?? null }, cx);
+      return;
+    }
+    const row = rows[Number(parts[parts.length - 1])];
+    if (!row || !["add", "del", "same"].includes(row.kind)) return;
+    const side = row.kind === "del" ? "LEFT" : "RIGHT";
+    const line = side === "LEFT" ? row.old : row.new;
+    const open = shared(SUBJECT);
+    const from = this.shift && open?.kind === "line" && open.pr === file.pr && open.snapshot === file.snapshot && open.path === file.path && open.side === side
+      ? rows.find((r) => r.hunk === row.hunk && sideKeys(r).includes(`${side}:${open.start_line ?? open.line}`)) : null;
+    const start = from ? Math.min(open.start_line ?? open.line, line) : null;
+    const end = from ? Math.max(open.line, line) : line;
+    this.select({ ...base, kind: "line", side, line: end, start_line: start !== null && start < end ? start : null }, cx, !!from);
+  }
+
+  // The comment panel under the diff: what it is on, a thread's comments,
+  // and the box for the draft.
+  renderPanel(t, subject, threads) {
+    const thread = subject.kind === "thread" ? threads.find((x) => x.id === subject.thread) : null;
+    const lines = subject.start_line ? `lines ${subject.start_line}–${subject.line}` : `line ${subject.line}`;
+    const title = subject.kind === "thread" ? `Reply to ${thread?.comments[0]?.author ?? "a thread"}`
+      : `Comment on ${lines}${subject.side === "LEFT" ? " (removed)" : ""}`;
+    const button = (id, label, act) => h_flex().id(id).h(22).px(8).rounded(6).items_center().flex_none().cursor_pointer().text_size(11.5)
+      .border(1).border_color(t.border).bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => act(cx)).child(label);
+    const tag = (text, tone) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(10.5).text_color(tone).child(text);
+    const status = this.saveError ?? (this.saving ? "Saving…" : this.bound?.draft ? "Saved as a draft on this Mac. Nothing goes to GitHub until you submit." : "Drafts are saved as you type.");
+    return v_flex().id("review-comment-panel").flex_none().px(12).pt(8).pb(10).gap(8).border_t(1).border_color(t.border).bg(t.chrome)
+      .rounded_bl(8).rounded_br(8)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_none().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+        .when(!!thread?.resolved, (el) => el.child(tag("Resolved", t.dim)))
+        .when(!!thread?.outdated, (el) => el.child(tag("Outdated", t.dim)))
+        .when(subject.kind === "thread" && !thread, (el) => el.child(tag("No longer on GitHub", t.blocked)))
+        .child(div().flex_1())
+        .when(!!this.bound?.draft, (el) => el.child(button("review-comment-discard", "Delete draft", (cx) => this.discard(cx))))
+        .child(button("review-comment-close", "Close", (cx) => this.closePanel(cx))))
+      .when(!!thread, (el) => el.child(v_flex().id("review-thread").max_h(240).overflow_y_scrollbar().gap(10)
+        .children(thread.comments.map((c) => v_flex().gap(3)
+          .child(h_flex().gap(6).items_center().text_size(11.5)
+            .child(div().font_semibold().text_color(t.foreground).child(c.author))
+            .child(div().text_color(t.dim).child(ago(c.created) ?? ""))
+            .when(!!c.pending, (el) => el.child(tag("Pending on GitHub", t.done))))
+          .child(TextView.markdown(`review-comment-${c.id}`, c.body).raw_html(false).selectable(true).text_size(12.5).text_color(t.foreground))))
+        .when(thread.more_comments > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${thread.more_comments} more on GitHub`)))))
+      .child(Textarea.new(this.text).w_full().px(8).py(6).rounded(7).border(1).border_color(t.input ?? t.border).bg(t.background)
+        .text_size(12.5).text_color(t.foreground))
+      .child(div().text_size(11).text_color(this.saveError ? t.blocked : t.dim).child(status));
   }
 
   // The tour, one part at a time: which part and its title, why its hunks
@@ -472,8 +829,22 @@ export default class ReviewPage extends View {
 // One diff row of `numbered`'s (or a hunk's file, kind "file"), in the
 // terminal font: line numbers, the sign and the line, tinted when added or
 // removed.
-function diffRow(t, row, id) {
+function diffRow(t, row, id, selected = false) {
   const code = (size) => div().font_family(mono()).text_size(size);
+  if (row.kind === "thread" || row.kind === "draft") {
+    // A review thread or a draft, one line under the line it is on.
+    const draft = row.kind === "draft";
+    const words = (draft ? row.draft.body : row.thread.comments[0]?.body ?? "").trim().split("\n")[0];
+    const who = draft ? (row.draft.thread ? "Your reply, a draft" : "Your comment, a draft")
+      : `${row.thread.comments[0]?.author ?? "ghost"}${row.thread.comments.length > 1 ? ` and ${row.thread.comments.length - 1} more` : ""}`;
+    const tone = draft ? t.accent : row.thread.resolved || row.thread.outdated ? t.dim : t.working;
+    return h_flex().id(id).h(ROW).pl(98).pr(12).gap(6).items_center().cursor_pointer().bg(selected ? fade(t.accent, "1c") : fade(tone, "10"))
+      .child(div().w(3).h(12).flex_none().rounded(2).bg(tone))
+      .child(div().flex_none().text_size(11.5).font_semibold().text_color(tone).child(who))
+      .when(!draft && (row.thread.resolved || row.thread.outdated || !row.thread.anchor), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
+        .child(row.thread.resolved ? "resolved" : row.thread.outdated ? "outdated" : "on the file")))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(words || " "));
+  }
   if (row.kind === "file") {
     return h_flex().id(id).h(ROW).px(12).items_center().border_t(1).border_color(t.border)
       .child(code(11.5).whitespace_nowrap().font_semibold().text_color(t.foreground).child(row.text));
@@ -494,7 +865,7 @@ function diffRow(t, row, id) {
   const number = (n) => h_flex().w(44).h(ROW).flex_none().justify_end().items_center().pr(8)
     .when(!!gutter, (el) => el.bg(gutter))
     .child(div().text_size(11).font_family(mono()).text_color(t.dim).child(n === null ? "" : String(n)));
-  return h_flex().id(id).h(ROW).items_center().when(!!tint, (el) => el.bg(tint))
+  return h_flex().id(id).h(ROW).items_center().when(!!tint || selected, (el) => el.bg(selected ? fade(t.accent, "26") : tint))
     .child(number(row.old))
     .child(number(row.new))
     .child(code(12.5).w(18).flex_none().text_center().text_color(tone).child(sign))
