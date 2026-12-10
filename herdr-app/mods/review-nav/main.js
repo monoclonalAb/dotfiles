@@ -76,8 +76,9 @@ const THREADS_TIMEOUT = 120000;
 // Posting (bin/review-analyse submit and post): what the form or Comment now
 // asks for ({ pr, snapshot, op, kind: "review" | "comment", event, body,
 // drafts | draft, accept_head, nonce }), and how the post went (the same,
-// with status "posting" | "done" | "changed" | "blocked" | "own" | "closed" |
-// "unknown" | "error", message, url, head). Only this mod posts.
+// with status "posting" | "done" | "changed" | "retargeted" | "blocked" |
+// "own" | "closed" | "unknown" | "error", message, url, head, and the ids of
+// the drafts posted). Only this mod posts.
 export const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
 const POST_TIMEOUT = 180000;
 const SNAPSHOT_TIMEOUT = 600000; // the first one clones the repository
@@ -426,7 +427,7 @@ export default class ReviewNav extends View {
     // A post a layout switch cut off carries on, never sending again what
     // lost its answer (review-analyse's --resume).
     const posted = shared(POSTED);
-    if (open && posted?.pr === open.url && posted.status === "posting") this.post(posted, true, cx);
+    if (posted?.status === "posting") this.post(posted, true, cx);
     // Threads still loading, or never asked for, are read again.
     const said = shared(THREADS);
     if (open && snap?.pr === open.url && snap.status === "ready" && !(said?.pr === open.url && said.snapshot === snap.snapshot && said.status !== "loading")) this.threads(open.url, snap.snapshot, cx);
@@ -597,14 +598,17 @@ export default class ReviewNav extends View {
     const keep = { pr: ask.pr, snapshot: ask.snapshot, op: ask.op, kind: ask.kind, event: ask.event, body: ask.body, drafts: ask.drafts, draft: ask.draft, accept_head: ask.accept_head ?? null };
     setShared(POSTED, { ...keep, status: "posting", request });
     const args = ask.kind === "review"
-      ? ["submit", ask.pr, ask.snapshot, "--op", ask.op, "--event", ask.event, "--body", ask.body ?? "", "--drafts", JSON.stringify(ask.drafts ?? [])]
-      : ["post", ask.pr, ask.snapshot, "--op", ask.op, "--draft", JSON.stringify(ask.draft)];
+      // --x=value: a summary like "---" is not an option.
+      ? ["submit", ask.pr, ask.snapshot, "--op", ask.op, "--event", ask.event, `--body=${ask.body ?? ""}`, `--drafts=${JSON.stringify(ask.drafts ?? [])}`]
+      : ["post", ask.pr, ask.snapshot, "--op", ask.op, `--draft=${JSON.stringify(ask.draft)}`];
     if (ask.accept_head) args.push("--accept-head", ask.accept_head);
     if (resume) args.push("--resume");
     cx.spawn(async (cx) => {
       let next;
       try {
-        next = { ...keep, ...answer(await analyse(args, POST_TIMEOUT)) };
+        // What was sent stays in drafts/draft; what GitHub has, in posted.
+        const { drafts: posted, ...told } = answer(await analyse(args, POST_TIMEOUT));
+        next = { ...keep, ...told, posted: posted ?? [] };
       } catch (e) {
         next = { ...keep, status: "error", message: String(e?.message ?? e).split("\n")[0] };
       }

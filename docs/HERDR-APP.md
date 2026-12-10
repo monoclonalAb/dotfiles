@@ -682,8 +682,8 @@ the Paper file "Review", frames "E · Herdr look" on its "Review mode" page
    line 42, then Shift and a click on line 44, opens the panel on lines 42-44
    for a comment of your own. Each draft shows under its line, and the
    checklist counts them. Nothing is sent to GitHub yet.
-6. 10:07: `r` (or **Submit review** in the checklist) opens the review form on
-   **Request changes**; `a` opens it on **Approve**. It lists the drafts that
+6. 10:07: `r` opens the review form on **Request changes**, `a` on
+   **Approve**, and **Submit review** in the checklist on **Comment**. It lists the drafts that
    go with it and the commit they are on. **Submit review** posts them as one
    review with your login, and the checklist says **Submitted**; the posted
    drafts leave this Mac. **Comment now** in the panel posts one draft on its
@@ -765,9 +765,10 @@ answer was lost is found on GitHub, never sent twice:
 
 A post cut off by `C-a p` carries on when Review mode opens again, except a
 step whose answer was lost and that GitHub doesn't show: that waits for
-**Submit again**. Nothing is posted when the pull request got new commits or a
-new target branch since its snapshot (the checklist offers **Post on the commit
-reviewed**: the comments stay on the lines you read), when you have a pending
+**Submit again**. Nothing is posted when the pull request got new commits since its
+snapshot (the checklist offers **Post on the commit reviewed**: the comments
+stay on the lines you read) or a new target branch (open it again to review it
+against that), when you have a pending
 review started elsewhere (finish or discard it on GitHub first), or when you
 approve or request changes on your own pull request. A comment or a request
 for changes needs a summary or a comment; an approval doesn't.

@@ -389,9 +389,17 @@ export default class ReviewPage extends View {
       const drafts = draftsIn(text, link, snapshot);
       setShared(DRAFTS, { pr: link, snapshot, drafts });
       const subject = shared(SUBJECT);
-      if (subject?.pr === link && subject.snapshot === snapshot && this.bound?.key !== subjectKey(subject)) this.bind(subject, drafts);
+      if (this.text && subject?.pr === link && subject.snapshot === snapshot && this.bound?.key !== subjectKey(subject)) this.bind(subject, drafts);
       cx.notify();
     });
+  }
+
+  // The snapshot's drafts read if they aren't yet, and posted ones tidied,
+  // whatever the tab: the form and the checklist count on them.
+  keepDrafts(link, snapshot, cx) {
+    if (!this.draftsNow(link, snapshot)) {
+      if (this.loadingDrafts !== `${link}\n${snapshot}`) this.loadDrafts(link, snapshot, cx);
+    } else if (this.text) this.tidy(link, snapshot, cx);
   }
 
   draftsNow(link, snapshot) {
@@ -517,9 +525,16 @@ export default class ReviewPage extends View {
     const subject = shared(SUBJECT);
     this.flush(cx);
     const draft = (this.draftsNow(subject?.pr, subject?.snapshot) ?? []).find((d) => d.id === this.bound?.draft);
-    if (!subject || !draft) return;
+    if (!subject || !draft || this.unsettled(draft)) return;
     setShared(POST_ASK, { pr: subject.pr, snapshot: subject.snapshot, op: opId(), kind: "comment", draft: sendable(draft), nonce: opId() });
     cx.notify();
+  }
+
+  // The draft's last Comment now, while it is going out or didn't finish:
+  // then only Post again (the same post) may send it.
+  unsettled(draft) {
+    const posted = shared(POSTED);
+    return posted?.kind === "comment" && posted.draft?.id === draft.id && posted.status !== "done" ? posted : null;
   }
 
   // Drafts a finished post took to GitHub leave the state file, once,
@@ -531,10 +546,13 @@ export default class ReviewPage extends View {
     cx.timer.after(0, (cx) => this.tidyNow(posted, link, snapshot, cx));
   }
 
+  // Only as they were sent: one edited meanwhile stays, with the edit.
   tidyNow(posted, link, snapshot, cx) {
-    const gone = new Set(posted.drafts ?? []);
+    const sent = new Map([...(posted.drafts ?? []), ...(posted.draft ? [posted.draft] : [])].map((d) => [d.id, d.body]));
+    const now = this.draftsNow(link, snapshot) ?? [];
+    const gone = new Set((posted.posted ?? []).filter((id) => now.some((d) => d.id === id && d.body === sent.get(id))));
     for (const id of gone) this.save(link, snapshot, { remove: id }, cx);
-    if (gone.has(this.bound?.draft)) {
+    if (this.text && gone.has(this.bound?.draft)) {
       this.bound.draft = null;
       this.binding = true;
       this.text.set_value("");
@@ -548,7 +566,7 @@ export default class ReviewPage extends View {
   render(cx) {
     const t = ink(theme());
     const pr = shared(OPEN);
-    if (this.form) return this.renderForm(t, pr);
+    if (this.form) return this.renderForm(t, pr, cx);
     if (this.bar) return this.renderBar(t, pr);
     // The card itself (its fill, border and corners) is the layout's.
     const page = v_flex().id("review-page").size_full().min_h(0).text_size(13);
@@ -560,6 +578,7 @@ export default class ReviewPage extends View {
     const snap = shared(SNAPSHOT);
     const pinned = snap?.status === "ready" && snap.pr === pr.url ? snap : null;
     const tab = shared(TAB) ?? "description";
+    if (pinned) this.keepDrafts(pr.url, pinned.snapshot, cx);
     const tour = tourOf(pr, snap);
     return page
       .child(this.renderHead(t, pr))
@@ -711,8 +730,6 @@ export default class ReviewPage extends View {
     const said = shared(THREADS);
     const threads = said?.status === "ready" && said.pr === file.pr && said.snapshot === file.snapshot ? said.threads : [];
     const drafts = this.draftsNow(file.pr, file.snapshot);
-    if (!drafts && this.loadingDrafts !== `${file.pr}\n${file.snapshot}`) this.loadDrafts(file.pr, file.snapshot, cx);
-    if (drafts) this.tidy(file.pr, file.snapshot, cx);
     const rows = withMarkers(numbered(diff.lines), file.path, threads, drafts);
     const subject = shared(SUBJECT);
     const open = subject?.pr === file.pr && subject.snapshot === file.snapshot && subject.path === file.path ? subject : null;
@@ -807,7 +824,7 @@ export default class ReviewPage extends View {
         .when(!!thread?.outdated, (el) => el.child(tag("Outdated", t.dim)))
         .when(subject.kind === "thread" && !thread, (el) => el.child(tag("No longer on GitHub", t.blocked)))
         .child(div().flex_1())
-        .when(!!this.bound?.draft && !busy, (el) => el.child(button("review-comment-now", "Comment now", (cx) => this.commentNow(cx))))
+        .when(!!this.bound?.draft && !busy && !(mine && mine.status !== "done"), (el) => el.child(button("review-comment-now", "Comment now", (cx) => this.commentNow(cx))))
         .when(mine?.status === "changed", (el) => el.child(button("review-comment-anyway", "Post on the commit reviewed",
           () => setShared(POST_ASK, { ...mine, accept_head: mine.head, nonce: opId() }))))
         .when(mine?.status === "unknown" || mine?.status === "error", (el) => el.child(button("review-comment-again", "Post again",
@@ -833,12 +850,13 @@ export default class ReviewPage extends View {
   formNow() {
     const pr = shared(OPEN), snap = shared(SNAPSHOT);
     const pinned = pr && snap?.status === "ready" && snap.pr === pr.url ? snap : null;
-    const drafts = pinned ? this.draftsNow(pr.url, pinned.snapshot) ?? [] : [];
+    const loaded = pinned ? this.draftsNow(pr.url, pinned.snapshot) : null;
+    const drafts = loaded ?? [];
     const summary = this.summary.value();
     const busy = shared(POSTED)?.status === "posting";
     // GitHub wants something to say for a comment or a request for changes.
     const empty = this.event !== "APPROVE" && !drafts.length && !summary.trim();
-    return { pr, pinned, drafts, summary, busy, empty, ready: !!pinned && !busy && !empty };
+    return { pr, pinned, drafts, summary, busy, empty, loaded: !!loaded, ready: !!loaded && !busy && !empty };
   }
 
   sendForm(cx) {
@@ -850,8 +868,9 @@ export default class ReviewPage extends View {
     cx.notify();
   }
 
-  renderForm(t, pr) {
-    const { pinned, drafts, busy, empty } = this.formNow();
+  renderForm(t, pr, cx) {
+    const { pinned, drafts, busy, empty, loaded, ready } = this.formNow();
+    if (pinned && !loaded && this.loadingDrafts !== `${pr.url}\n${pinned.snapshot}`) this.loadDrafts(pr.url, pinned.snapshot, cx);
     const close = () => closeOverlay(props()?.overlay);
     const send = (cx) => this.sendForm(cx);
     const option = (o) => {
@@ -882,11 +901,11 @@ export default class ReviewPage extends View {
           .child(drafts.length ? `${drafts.length} ${drafts.length === 1 ? "comment" : "comments"} go with it` : "No comments go with it"))
         .children(drafts.map((d) => div().truncate().text_size(11.5).text_color(t.dim).child(words(d)))))
       .child(div().text_size(11).text_color(empty || busy ? t.blocked : t.dim)
-        .child(busy ? "Another post is still going out." : empty ? "Write a summary or a comment first."
+        .child(busy ? "Another post is still going out." : pinned && !loaded ? "Reading your drafts…" : empty ? "Write a summary or a comment first."
           : pinned ? `On ${pinned.head.slice(0, 7)}, the commit you reviewed. If new commits arrive first, it asks again.` : ""))
       .child(h_flex().gap(8).justify_end()
         .child(button("review-form-cancel", "Cancel", close))
-        .child(button("review-form-send", "Submit review", send, true, empty || busy || !pinned)));
+        .child(button("review-form-send", "Submit review", send, true, !ready)));
   }
 
   // The tour, one part at a time: which part and its title, why its hunks

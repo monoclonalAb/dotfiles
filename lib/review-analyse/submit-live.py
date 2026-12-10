@@ -51,12 +51,14 @@ def main(link):
 
     now = analyse("post", link, s, "--op", f"now-{run}", "--draft", json.dumps(rng))
     check("comment now on lines 2-3 posted", now["status"] == "done")
+    check("comment now asked again posts nothing", analyse("post", link, s, "--op", f"now-{run}", "--draft", json.dumps(rng))["status"] == "done")
     thread = next(t for t in analyse("threads", link, s)["threads"] if any(f"now-{run}" in c["body"] for c in t["comments"]))
     check("its thread is on lines 2-3 of the new file", thread["anchor"] == {"side": "RIGHT", "line": 3, "start_line": 2})
 
     reply = {"id": f"reply-{run}", "path": path, "side": None, "line": None, "start_line": None, "thread": thread["id"], "body": f"A reply ({run})."}
     quick = {**reply, "id": f"quick-{run}", "body": f"A reply now ({run})."}
     check("a reply now posted", analyse("post", link, s, "--op", f"quick-{run}", "--draft", json.dumps(quick))["status"] == "done")
+    check("a reply now asked again posts nothing", analyse("post", link, s, "--op", f"quick-{run}", "--draft", json.dumps(quick))["status"] == "done")
     line = {"id": f"line-{run}", "path": path, "side": "RIGHT", "line": 5, "start_line": None, "thread": None, "body": f"One line ({run})."}
     ops = {"COMMENT": ([reply, line], "Comments from Review mode's check."), "APPROVE": ([], ""), "REQUEST_CHANGES": ([], "Changes, from Review mode's check.")}
     for event, (drafts, body) in ops.items():
