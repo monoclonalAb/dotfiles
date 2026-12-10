@@ -107,6 +107,12 @@ the flags it repeats. Otherwise, as for a Pi or wrapper started before this,
 the Herdr app is needed: a helper types `pi --session '<file>'` into the shell
 that comes back.
 
+A conversation with nothing typed yet has no session file: Pi writes it at the
+first message. `/restart` then writes it first, so the new Pi keeps its `/name`,
+`/skill` choices, model and thinking level. Pi itself would start such a
+conversation on your defaults, so the extension sets the model and thinking
+level back (unless the command line names `--model` or `--thinking`).
+
 Meanwhile [`pi-compat`](../pi/extensions/pi-compat/README.md) tests the workflows
 that use Pi internals against 1.6.0. If its footer shows `Pi 1.6.0: 2 checks
 failed`, run `pi-compat-check --status` before restarting old sessions: they keep

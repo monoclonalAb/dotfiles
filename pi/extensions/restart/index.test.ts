@@ -9,7 +9,7 @@ import type { RestartOptions } from "./index.ts";
 mock.module("@earendil-works/pi-coding-agent", () => ({
   VERSION: "0.0.0-test", getPackageDir: () => "/nowhere", getAgentDir: () => "/nowhere", CONFIG_DIR_NAME: ".pi",
 }));
-const { installChange, listed, notice, quote, registerRestart, reloadNotice, WIDGET_KEY } = await import("./index.ts");
+const { choosesModel, installChange, listed, notice, quote, registerRestart, reloadNotice, saveSetup, WIDGET_KEY } = await import("./index.ts");
 // @ts-expect-error plain JavaScript helper
 import { relaunch, shellInFront } from "./relaunch.mjs";
 
@@ -27,20 +27,38 @@ test("the installed Pi is compared with the running one", () => {
     "Pi 1.6.0 is installed; this session runs 1.5.2. Type /restart to reopen it on 1.6.0.");
 });
 
+// What Pi holds in memory for a conversation with no messages yet.
+const SETUP = [
+  { type: "session", version: 3, id: "0b5e", timestamp: "2026-12-01T09:00:00.000Z", cwd: "/work" },
+  { type: "model_change", id: "a1", parentId: null, timestamp: "2026-12-01T09:00:01.000Z", provider: "openai", modelId: "gpt-6" },
+  { type: "custom", customType: "selective-skills-state", data: { enabledPaths: ["/s/x/SKILL.md"] }, id: "a2", parentId: "a1", timestamp: "2026-12-01T09:00:02.000Z" },
+] as any[];
+const SETUP_FILE = SETUP.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+
 function harness(options: RestartOptions = {}, { mode = "tui", idle = true, file = "/s/fix it's.jsonl" as string | null,
-  hcGet = { code: 0, stdout: JSON.stringify({ state: "live" }), stderr: "" } as any } = {}) {
+  hcGet = { code: 0, stdout: JSON.stringify({ state: "live" }), stderr: "" } as any, branch = [] as any[],
+  model = { provider: "anthropic", id: "opus" }, thinking = "xhigh", models = ["anthropic/opus", "openai/gpt-6"], auth = true } = {}) {
   const handlers = new Map<string, (...args: any[]) => any>();
   const commands = new Map<string, any>();
   const widgets: (string[] | undefined)[] = [];
   const notes: [string, string][] = [];
   const execs: string[][] = [];
   const launched: string[][] = [];
+  const choices: string[] = [];
   let shutdowns = 0;
   let installed = pkg("1.5.2");
   const where = { agentDir: "/nowhere/agent", cwd: "/nowhere", configDir: ".pi", trusted: false, contextFiles: [] as string[] };
   const pi = {
     on(name: string, handler: (...args: any[]) => any) { handlers.set(name, handler); },
     registerCommand(name: string, command: any) { commands.set(name, command); },
+    async setModel(chosen: { provider: string; id: string }) {
+      if (!auth) return false;
+      choices.push(`model ${chosen.provider}/${chosen.id}`);
+      model = chosen;
+      return true;
+    },
+    getThinkingLevel: () => thinking,
+    setThinkingLevel(level: string) { choices.push(`thinking ${level}`); thinking = level; },
     async exec(command: string, args: string[]) {
       execs.push([command, ...args]);
       if (hcGet instanceof Error) throw hcGet;
@@ -50,13 +68,16 @@ function harness(options: RestartOptions = {}, { mode = "tui", idle = true, file
   registerRestart(pi as never, {
     env: { HC_TERMINAL_ID: "t7" }, running: "1.5.2", packageJson: "/p/package.json", pid: 4242,
     read: () => installed, exists: () => true, launch: (args) => launched.push(args), every: 5,
-    where: () => where, ...options,
+    where: () => where, startedAt: Date.parse("2026-12-01T09:05:00.000Z"), argv: [], ...options,
   });
   const ctx = {
     mode,
+    get model() { return model; },
+    modelRegistry: { find: (provider: string, id: string) => models.includes(`${provider}/${id}`) ? { provider, id } : undefined },
     isIdle: () => idle,
     shutdown: () => { shutdowns += 1; },
-    sessionManager: { getSessionFile: () => file ?? undefined },
+    sessionManager: { getSessionFile: () => file ?? undefined, getHeader: () => SETUP[0], getEntries: () => SETUP.slice(1),
+      getBranch: () => branch },
     ui: {
       theme: { fg: (_color: string, text: string) => text },
       setWidget: (key: string, lines: string[] | undefined, options: { placement?: string }) => {
@@ -68,7 +89,7 @@ function harness(options: RestartOptions = {}, { mode = "tui", idle = true, file
     },
   };
   return {
-    widgets, notes, execs, launched, ctx,
+    widgets, notes, execs, launched, ctx, choices,
     get shutdowns() { return shutdowns; },
     install(version: string) { installed = pkg(version); },
     where,
@@ -140,8 +161,7 @@ test("/restart starts the helper with the quoted command, then quits", async () 
 
 test("/restart keeps Pi open when it could not reopen the conversation", async () => {
   const cases = [
-    { name: "unsaved", h: harness({}, { file: null }), level: "error" },
-    { name: "file not written yet", h: harness({ exists: () => false }), level: "error" },
+    { name: "not saved to a file (--no-session)", h: harness({}, { file: null }), level: "error" },
     { name: "outside the Herdr app", h: harness({ env: {} }), level: "info" },
     { name: "busy", h: harness({}, { idle: false }), level: "warning" },
     { name: "hc fails", h: harness({}, { hcGet: { code: 1, stdout: "", stderr: "no core" } }), level: "error" },
@@ -155,8 +175,107 @@ test("/restart keeps Pi open when it could not reopen the conversation", async (
     assert.equal(h.notes.length, 1, name);
     assert.equal(h.notes[0][1], level, name);
   }
-  const outside = cases[2].h;
+  const outside = cases[1].h;
   assert.match(outside.notes[0][0], /pi --session '\/s\/fix it'\\''s\.jsonl'/, "says what to run instead");
+});
+
+test("/restart of a conversation with no messages yet writes its setup to the session file first", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "restart-empty-"));
+  try {
+    // Herdr app: the helper types `pi --session <file>`, and that file now holds the setup.
+    const file = join(dir, "sessions", "--work--", "2026-12-01_0b5e.jsonl");
+    const h = harness({ exists: existsSync }, { file });
+    await h.restart();
+    assert.equal(readFileSync(file, "utf8"), SETUP_FILE);
+    assert.deepEqual([h.launched.length, h.shutdowns, h.notes], [1, 1, []]);
+    // Under the pi wrapper.
+    const park = join(dir, "park");
+    const wrapped = join(dir, "wrapped.jsonl");
+    const w = harness({ exists: existsSync, env: { PI_PARK_FILE: park, PI_PARK_PID: "900", PI_PARK_NOW: "900" }, parentPid: 900 }, { file: wrapped });
+    await w.restart();
+    assert.deepEqual([readFileSync(wrapped, "utf8"), readFileSync(park, "utf8"), w.shutdowns], [SETUP_FILE, wrapped, 1]);
+    // Pi's own file is never written over.
+    writeFileSync(file, "pi's own\n");
+    assert.equal(saveSetup(file, h.ctx.sessionManager as never), false);
+    assert.equal(readFileSync(file, "utf8"), "pi's own\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("/restart of a conversation with no messages yet leaves no file when Pi stays open", async () => {
+  // Pi creates the file at the first message and fails if one is there already.
+  const dir = mkdtempSync(join(tmpdir(), "restart-empty-"));
+  try {
+    const file = join(dir, "s.jsonl");
+    const cases = [
+      { name: "outside the Herdr app", h: harness({ exists: existsSync, env: {} }, { file }) },
+      { name: "busy", h: harness({ exists: existsSync }, { file, idle: false }) },
+      { name: "hc fails", h: harness({ exists: existsSync }, { file, hcGet: { code: 1, stdout: "", stderr: "no core" } }) },
+      { name: "helper fails to start", h: harness({ exists: existsSync, launch: () => { throw new Error("EAGAIN"); } }, { file }) },
+      { name: "park file not written", h: harness({ exists: existsSync, env: { PI_PARK_FILE: join(dir, "park"), PI_PARK_PID: "900", PI_PARK_NOW: "900" }, parentPid: 900,
+        write: () => { throw new Error("EACCES"); } }, { file }) },
+    ];
+    for (const { name, h } of cases) {
+      await h.restart();
+      assert.deepEqual([h.shutdowns, existsSync(file)], [0, false], name);
+      assert.equal(h.notes.length, 1, name);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A conversation /restart reopened with no messages: what it recorded before this
+// process started at 09:05, then the defaults Pi recorded at startup.
+const entry = (type: string, at: string, fields: object) => ({ type, id: at, parentId: null, timestamp: `2026-12-01T${at}.000Z`, ...fields });
+const REOPENED = [
+  entry("model_change", "09:00:00", { provider: "anthropic", modelId: "opus" }),
+  entry("thinking_level_change", "09:00:00", { thinkingLevel: "xhigh" }),
+  entry("model_change", "09:01:00", { provider: "openai", modelId: "gpt-6" }),
+  entry("thinking_level_change", "09:01:30", { thinkingLevel: "low" }),
+  entry("custom", "09:02:00", { customType: "selective-skills-state", data: { enabledPaths: [] } }),
+  entry("model_change", "09:05:01", { provider: "anthropic", modelId: "opus" }),
+  entry("thinking_level_change", "09:05:01", { thinkingLevel: "xhigh" }),
+];
+
+test("a conversation reopened with no messages gets back the model and thinking level it had", async () => {
+  const h = harness({}, { branch: REOPENED });
+  await h.emit("session_start", { reason: "startup" });
+  assert.deepEqual(h.choices, ["model openai/gpt-6", "thinking low"]);
+  for (const mode of ["print", "rpc"]) {
+    const other = harness({}, { mode, branch: REOPENED });
+    await other.emit("session_start", { reason: "startup" });
+    assert.deepEqual(other.choices, ["model openai/gpt-6", "thinking low"], mode);
+  }
+  const keyless = harness({}, { branch: REOPENED, auth: false });
+  await keyless.emit("session_start", { reason: "startup" });
+  assert.deepEqual(keyless.choices, ["thinking low"], "no key for the model: Pi's default model stays");
+  const gone = harness({}, { branch: REOPENED, models: ["anthropic/opus"] });
+  await gone.emit("session_start", { reason: "startup" });
+  assert.deepEqual(gone.choices, ["thinking low"], "model no longer there");
+});
+
+test("the model and thinking level are left alone unless Pi chose them over a messageless session's", async () => {
+  const user = entry("message", "09:03:00", { message: { role: "user", content: "hi", timestamp: 0 } });
+  const cases = [
+    { name: "with messages, Pi restored them", h: harness({}, { branch: [...REOPENED.slice(0, 5), user] }) },
+    { name: "new conversation: nothing earlier", h: harness({}, { branch: REOPENED.slice(5) }) },
+    { name: "already on them", h: harness({}, { branch: REOPENED, model: { provider: "openai", id: "gpt-6" }, thinking: "low" }) },
+    { name: "--model on the command line", h: harness({ argv: ["--session", "/s/a.jsonl", "--model", "opus"] }, { branch: REOPENED }) },
+    { name: "--thinking=high on the command line", h: harness({ argv: ["--thinking=high"] }, { branch: REOPENED }) },
+  ];
+  for (const { name, h } of cases) {
+    await h.emit("session_start", { reason: "startup" });
+    assert.deepEqual(h.choices, [], name);
+  }
+  for (const reason of ["reload", "new", "resume", "fork"]) {
+    const h = harness({}, { branch: REOPENED });
+    await h.emit("session_start", { reason });
+    assert.deepEqual(h.choices, [], reason);
+  }
+  assert.equal(choosesModel(["--models", "a,b", "--", "--model"]), false, "--models, and text after --");
+  assert.equal(choosesModel(["--provider", "openai"]), true);
 });
 
 test("/restart under the pi wrapper hands the session to it and quits: no helper, no hc, any terminal", async () => {
