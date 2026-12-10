@@ -1,7 +1,8 @@
 // Review mode's middle column: the open pull request. With props
 // { part: "bar" } it is the layout's top bar instead: the strip that drags
 // the window, with the pull request's tabs (Description, Files, Guide,
-// Checks) as the eric layout's tab bar draws its tabs.
+// Checks) as the eric layout's tab bar draws its tabs. With { part:
+// "submit", event } it is the review form, a dialog review-nav opens.
 // Review mode is the `review` layout (C-a p from `eric`, C-a p again goes
 // back); docs/plans/active/2026-11-25-review-mode.md builds it step by step,
 // and the Paper file "Review" (frames "E · Herdr look") is its design.
@@ -19,7 +20,7 @@
 
 import { View, div, svg, uniform_list } from "gpui-kit";
 import { h_flex, v_flex, TextView, Textarea, TextareaState } from "gpui-base";
-import { appHome, checking, exec, home, props, readTextFile, run, settings, setShared, shared, theme, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, home, props, readTextFile, run, settings, setShared, shared, theme, writeTextFile } from "herdr";
 
 // The sidebar's greys one step toward the text colour, so small text reads
 // on the frosted glass (spaces-tree's `ink`, copied: a mod cannot import
@@ -59,6 +60,17 @@ const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
 const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
 const THREADS = "review-mode.threads", DRAFTS = "review-mode.drafts", SUBJECT = "review-mode.subject";
 const SAVE_AFTER = 500; // ms without typing before a draft is saved
+// Posting, which review-nav runs: what to post, and how it went.
+const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
+export const EVENTS = [
+  { event: "COMMENT", label: "Comment", sub: "Feedback without a verdict" },
+  { event: "APPROVE", label: "Approve", sub: "It can be merged" },
+  { event: "REQUEST_CHANGES", label: "Request changes", sub: "It needs changes before merging" },
+];
+const opId = () => `op-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+// What a draft posted to GitHub needs of it.
+const sendable = (d) => ({ id: d.id, path: d.path, side: d.side, line: d.line, start_line: d.start_line ?? null, thread: d.thread ?? null, body: d.body });
 const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once
 const PAD = 20; // the page's side margin
@@ -283,11 +295,21 @@ const covers = (subject, row, path) => subject?.kind === "line" && subject.path 
 export default class ReviewPage extends View {
   init(_props, cx) {
     this.bar = props()?.part === "bar";
+    this.form = props()?.part === "submit";
     this.diff = null; // { key, lines, more, loading, error, tooLarge }
     this.height = 0; // of the diff's box, which a uniform_list needs
     this.part = null; // the shown part's hunks: { key, rows, loading, error }
     this.guideHeight = 0;
     this.icons = false;
+    if (this.form) {
+      this.event = EVENTS.some((e) => e.event === props()?.event) ? props().event : "COMMENT";
+      this.summary = TextareaState.new({ placeholder: "Leave a summary (optional)" });
+      this.summary.set_auto_grow(4, 8);
+      this.summary.on("change", (_e, cx) => cx.notify());
+      this.summary.on("submit", (e, cx) => { if (e?.secondary) this.sendForm(cx); });
+      this.summary.focus();
+      return;
+    }
     if (!this.bar) {
       // The comment box, bound to one subject's draft at a time (this.bound).
       this.text = TextareaState.new({ placeholder: "Leave a comment" });
@@ -490,9 +512,43 @@ export default class ReviewPage extends View {
     await this.saving;
   }
 
+  // Posts the box's draft now, outside a review.
+  commentNow(cx) {
+    const subject = shared(SUBJECT);
+    this.flush(cx);
+    const draft = (this.draftsNow(subject?.pr, subject?.snapshot) ?? []).find((d) => d.id === this.bound?.draft);
+    if (!subject || !draft) return;
+    setShared(POST_ASK, { pr: subject.pr, snapshot: subject.snapshot, op: opId(), kind: "comment", draft: sendable(draft), nonce: opId() });
+    cx.notify();
+  }
+
+  // Drafts a finished post took to GitHub leave the state file, once,
+  // after this render (the box can't change during one).
+  tidy(link, snapshot, cx) {
+    const posted = shared(POSTED);
+    if (posted?.status !== "done" || posted.pr !== link || posted.snapshot !== snapshot || posted.tidied || this.tidying === posted.op) return;
+    this.tidying = posted.op;
+    cx.timer.after(0, (cx) => this.tidyNow(posted, link, snapshot, cx));
+  }
+
+  tidyNow(posted, link, snapshot, cx) {
+    const gone = new Set(posted.drafts ?? []);
+    for (const id of gone) this.save(link, snapshot, { remove: id }, cx);
+    if (gone.has(this.bound?.draft)) {
+      this.bound.draft = null;
+      this.binding = true;
+      this.text.set_value("");
+      this.binding = false;
+      this.edits = this.savedEdits = 0;
+    }
+    setShared(POSTED, { ...posted, tidied: true });
+    cx.notify();
+  }
+
   render(cx) {
     const t = ink(theme());
     const pr = shared(OPEN);
+    if (this.form) return this.renderForm(t, pr);
     if (this.bar) return this.renderBar(t, pr);
     // The card itself (its fill, border and corners) is the layout's.
     const page = v_flex().id("review-page").size_full().min_h(0).text_size(13);
@@ -656,6 +712,7 @@ export default class ReviewPage extends View {
     const threads = said?.status === "ready" && said.pr === file.pr && said.snapshot === file.snapshot ? said.threads : [];
     const drafts = this.draftsNow(file.pr, file.snapshot);
     if (!drafts && this.loadingDrafts !== `${file.pr}\n${file.snapshot}`) this.loadDrafts(file.pr, file.snapshot, cx);
+    if (drafts) this.tidy(file.pr, file.snapshot, cx);
     const rows = withMarkers(numbered(diff.lines), file.path, threads, drafts);
     const subject = shared(SUBJECT);
     const open = subject?.pr === file.pr && subject.snapshot === file.snapshot && subject.path === file.path ? subject : null;
@@ -735,7 +792,13 @@ export default class ReviewPage extends View {
       .border(1).border_color(t.border).bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => act(cx)).child(label);
     const tag = (text, tone) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(10.5).text_color(tone).child(text);
-    const status = this.saveError ?? (this.saving ? "Saving…" : this.bound?.draft ? "Saved as a draft on this Mac. Nothing goes to GitHub until you submit." : "Drafts are saved as you type.");
+    const posted = shared(POSTED);
+    const mine = posted?.kind === "comment" && posted.pr === subject.pr && posted.snapshot === subject.snapshot && (posted.draft?.id === this.bound?.draft || posted.tidied) ? posted : null;
+    const busy = posted?.status === "posting";
+    const status = this.saveError ?? (mine?.status === "posting" ? "Posting to GitHub…" : mine && mine.status !== "done" ? mine.message
+      : mine?.status === "done" && !this.bound?.draft ? "Posted to GitHub." : this.saving ? "Saving…"
+        : this.bound?.draft ? "Saved as a draft on this Mac. It goes to GitHub with your review, or now with Comment now." : "Drafts are saved as you type.");
+    const tone = this.saveError || (mine && !["posting", "done"].includes(mine.status)) ? t.blocked : t.dim;
     return v_flex().id("review-comment-panel").flex_none().px(12).pt(8).pb(10).gap(8).border_t(1).border_color(t.border).bg(t.chrome)
       .rounded_bl(8).rounded_br(8)
       .child(h_flex().gap(8).items_center()
@@ -744,6 +807,11 @@ export default class ReviewPage extends View {
         .when(!!thread?.outdated, (el) => el.child(tag("Outdated", t.dim)))
         .when(subject.kind === "thread" && !thread, (el) => el.child(tag("No longer on GitHub", t.blocked)))
         .child(div().flex_1())
+        .when(!!this.bound?.draft && !busy, (el) => el.child(button("review-comment-now", "Comment now", (cx) => this.commentNow(cx))))
+        .when(mine?.status === "changed", (el) => el.child(button("review-comment-anyway", "Post on the commit reviewed",
+          () => setShared(POST_ASK, { ...mine, accept_head: mine.head, nonce: opId() }))))
+        .when(mine?.status === "unknown" || mine?.status === "error", (el) => el.child(button("review-comment-again", "Post again",
+          () => setShared(POST_ASK, { ...mine, nonce: opId() }))))
         .when(!!this.bound?.draft, (el) => el.child(button("review-comment-discard", "Delete draft", (cx) => this.discard(cx))))
         .child(button("review-comment-close", "Close", (cx) => this.closePanel(cx))))
       .when(!!thread, (el) => el.child(v_flex().id("review-thread").max_h(240).overflow_y_scrollbar().gap(10)
@@ -756,7 +824,69 @@ export default class ReviewPage extends View {
         .when(thread.more_comments > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${thread.more_comments} more on GitHub`)))))
       .child(Textarea.new(this.text).w_full().px(8).py(6).rounded(7).border(1).border_color(t.input ?? t.border).bg(t.background)
         .text_size(12.5).text_color(t.foreground))
-      .child(div().text_size(11).text_color(this.saveError ? t.blocked : t.dim).child(status));
+      .child(div().text_size(11).text_color(tone).child(status));
+  }
+
+  // The review form: its verdict, a summary, what it will post, and on which
+  // commit. Submitting hands it to review-nav, which posts it.
+  // What the form would post now, and why it can't, if it can't.
+  formNow() {
+    const pr = shared(OPEN), snap = shared(SNAPSHOT);
+    const pinned = pr && snap?.status === "ready" && snap.pr === pr.url ? snap : null;
+    const drafts = pinned ? this.draftsNow(pr.url, pinned.snapshot) ?? [] : [];
+    const summary = this.summary.value();
+    const busy = shared(POSTED)?.status === "posting";
+    // GitHub wants something to say for a comment or a request for changes.
+    const empty = this.event !== "APPROVE" && !drafts.length && !summary.trim();
+    return { pr, pinned, drafts, summary, busy, empty, ready: !!pinned && !busy && !empty };
+  }
+
+  sendForm(cx) {
+    const { pr, pinned, drafts, summary, ready } = this.formNow();
+    if (!ready) return;
+    setShared(POST_ASK, { pr: pr.url, snapshot: pinned.snapshot, op: opId(), kind: "review", event: this.event, body: summary,
+      drafts: drafts.map(sendable), nonce: opId() });
+    closeOverlay(props()?.overlay);
+    cx.notify();
+  }
+
+  renderForm(t, pr) {
+    const { pinned, drafts, busy, empty } = this.formNow();
+    const close = () => closeOverlay(props()?.overlay);
+    const send = (cx) => this.sendForm(cx);
+    const option = (o) => {
+      const on = o.event === this.event;
+      return h_flex().id(`event-${o.event}`).h(40).px(10).gap(10).items_center().rounded(8).cursor_pointer()
+        .border(1).border_color(on ? t.accent : t.border).bg(on ? fade(t.accent, "14") : t.background)
+        .on_click((_e, cx) => { this.event = o.event; cx.notify(); })
+        .child(div().size(12).flex_none().rounded_full().border(on ? 4 : 1).border_color(on ? t.accent : t.input ?? t.border))
+        .child(v_flex().gap(1)
+          .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(o.label))
+          .child(div().text_size(11).text_color(t.dim).child(o.sub)));
+    };
+    const button = (id, label, act, primary = false, off = false) => h_flex().id(id).h(30).px(14).rounded(8).items_center().flex_none().text_size(12.5)
+      .when(primary, (el) => el.bg(off ? t.border : t.accent).text_color(t.accent_foreground ?? t.background).font_semibold())
+      .when(!primary, (el) => el.border(1).border_color(t.border).bg(t.raised).text_color(t.foreground))
+      .when(!off, (el) => el.cursor_pointer().on_click((_e, cx) => act(cx)))
+      .child(label);
+    const words = (d) => `${d.thread ? "reply" : d.start_line ? `${d.path}:${d.start_line}-${d.line}` : `${d.path}:${d.line}`} · ${d.body.trim().split("\n")[0]}`;
+    return v_flex().id("review-form").size_full().p(18).gap(12).bg(t.background).text_size(13)
+      .child(v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Submit your review"))
+        .child(div().truncate().text_size(12).text_color(t.dim).child(pr ? `${pr.repo} #${pr.number} · ${pr.title}` : "No pull request open")))
+      .child(v_flex().gap(6).children(EVENTS.map(option)))
+      .child(Textarea.new(this.summary).w_full().px(8).py(6).rounded(7).border(1).border_color(t.input ?? t.border).bg(t.background)
+        .text_size(12.5).text_color(t.foreground))
+      .child(v_flex().flex_1().min_h(0).gap(3).overflow_y_scrollbar()
+        .child(div().text_size(11.5).font_semibold().text_color(t.muted)
+          .child(drafts.length ? `${drafts.length} ${drafts.length === 1 ? "comment" : "comments"} go with it` : "No comments go with it"))
+        .children(drafts.map((d) => div().truncate().text_size(11.5).text_color(t.dim).child(words(d)))))
+      .child(div().text_size(11).text_color(empty || busy ? t.blocked : t.dim)
+        .child(busy ? "Another post is still going out." : empty ? "Write a summary or a comment first."
+          : pinned ? `On ${pinned.head.slice(0, 7)}, the commit you reviewed. If new commits arrive first, it asks again.` : ""))
+      .child(h_flex().gap(8).justify_end()
+        .child(button("review-form-cancel", "Cancel", close))
+        .child(button("review-form-send", "Submit review", send, true, empty || busy || !pinned)));
   }
 
   // The tour, one part at a time: which part and its title, why its hunks

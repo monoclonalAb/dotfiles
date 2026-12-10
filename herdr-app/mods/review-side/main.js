@@ -14,7 +14,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { setShared, shared, theme } from "herdr";
+import { openOverlay, setShared, shared, theme } from "herdr";
 
 // The sidebar's greys one step toward the text colour, so small text reads
 // on the frosted glass (spaces-tree's `ink`, copied: a mod cannot import
@@ -33,6 +33,9 @@ const sym = (ch) => div().w(12).flex_none().text_size(11).font_family(MARK_FONT)
 
 const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "review-mode.file", VIEWED = "review-mode.viewed";
 const TAB = "review-mode.tab", TOUR = "review-mode.tour", PART = "review-mode.part", DRAFTS = "review-mode.drafts";
+// Posting, which review-nav runs: what to post, and how it went.
+const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
+const VERDICT = { COMMENT: "commented", APPROVE: "approved", REQUEST_CHANGES: "changes requested" };
 // The pull request whose description you left for another tab ({ pr,
 // snapshot }, snapshot null if it wasn't in yet), so step 1 stays done when
 // you come back to it.
@@ -59,9 +62,10 @@ export function nextUnviewed(files, viewed, current) {
 // once you have moved on from it (`read`) or ticked a file; `files` is null
 // until the snapshot is in, `failed` its error, `total` the changed files
 // past the listed ones. `tour` is the snapshot's tour (null until asked
-// for), `part` the part shown with the parts seen ({ index, seen }), and
-// `drafts` how many draft comments the snapshot has.
-export function reviewSteps({ tab, files, viewed, read = false, total = null, failed = null, tour = null, part = null, drafts = 0 }) {
+// for), `part` the part shown with the parts seen ({ index, seen }),
+// `drafts` how many draft comments the snapshot has, and `posted` its
+// review's post (review-nav's), if one was asked for.
+export function reviewSteps({ tab, files, viewed, read = false, total = null, failed = null, tour = null, part = null, drafts = 0, posted = null }) {
   const seen = new Set(viewed ?? []);
   const n = Math.max(total ?? 0, files?.length ?? 0);
   const k = (files ?? []).filter((f) => seen.has(f.path)).length;
@@ -87,11 +91,21 @@ export function reviewSteps({ tab, files, viewed, read = false, total = null, fa
           : tour.status === "fallback" ? `No tour: ${tour.reason}` : `Tour failed: ${tour.error}`,
       state: walked ? "done" : guide || (allRead && parts > 0) ? "now" : "todo",
     },
-    { title: "Submit your review", sub: drafts ? `${drafts} draft${drafts === 1 ? "" : "s"}, not posted · posting comes later` : "Not available yet", state: "todo" },
+    {
+      title: "Submit your review",
+      sub: posted?.status === "posting" ? "Posting your review…" : posted?.status === "done" ? `Submitted: ${VERDICT[posted.event] ?? "done"}`
+        : posted ? posted.message : drafts ? `${drafts} draft${drafts === 1 ? "" : "s"} to post` : "Comment, approve or request changes",
+      state: posted?.status === "done" ? "done" : posted || (allRead && (!parts || walked)) ? "now" : "todo",
+    },
   ];
-  const action = guide ? (parts && at + 1 < parts ? { label: "Next part", key: null, go: "next-part" } : null)
-    : files && !allRead && next ? (tab === "files" ? { label: "Next file", key: null, go: "next" } : { label: "Start with the files", key: "↵", go: "files" })
-      : allRead && parts && !walked ? { label: "Walk the tour", key: null, go: "guide" } : null;
+  // What the post needs from the person comes first: confirming a new head,
+  // or asking again after a lost answer.
+  const needed = posted?.status === "changed" ? { label: "Post on the commit reviewed", key: null, go: "accept" }
+    : posted?.status === "unknown" || posted?.status === "error" ? { label: "Submit again", key: null, go: "again" } : null;
+  const action = needed ?? (guide && parts && at + 1 < parts ? { label: "Next part", key: null, go: "next-part" }
+    : !guide && files && !allRead && next ? (tab === "files" ? { label: "Next file", key: null, go: "next" } : { label: "Start with the files", key: "↵", go: "files" })
+      : !guide && allRead && parts && !walked ? { label: "Walk the tour", key: null, go: "guide" }
+        : files && posted?.status !== "done" && posted?.status !== "posting" ? { label: "Submit review", key: null, go: "form" } : null);
   return { steps, done: steps.filter((s) => s.state === "done").length, action };
 }
 
@@ -114,7 +128,9 @@ export function shownSteps() {
   const part = tour && p?.pr === tour.pr && p.snapshot === tour.snapshot ? p : null;
   const d = shared(DRAFTS);
   const drafts = ready && d?.pr === pr.url && d.snapshot === snap.snapshot ? d.drafts.length : 0;
-  return { pr, snap, ready, viewed, tab, tour, part, ...reviewSteps({ tab, files: ready ? snap.files : null, viewed, read, total: ready ? snap.changed_files : null, failed, tour, part, drafts }) };
+  const o = shared(POSTED);
+  const posted = ready && o?.kind === "review" && o.pr === pr.url && o.snapshot === snap.snapshot ? o : null;
+  return { pr, snap, ready, viewed, tab, tour, part, posted, ...reviewSteps({ tab, files: ready ? snap.files : null, viewed, read, total: ready ? snap.changed_files : null, failed, tour, part, drafts, posted }) };
 }
 
 const REVIEW = { REQUESTED: "requested", APPROVED: "approved", CHANGES_REQUESTED: "changes requested", COMMENTED: "commented", DISMISSED: "dismissed", PENDING: "pending" };
@@ -135,7 +151,7 @@ export default class ReviewSide extends View {
       return side.child(top(t, "Your review", null))
         .child(div().px(16).text_size(12).text_color(t.muted).child("Open a pull request to start."));
     }
-    const { snap, viewed, tour, part, steps, done, action } = shownSteps();
+    const { snap, viewed, tour, part, posted, steps, done, action } = shownSteps();
     const onAccent = t.accent_foreground ?? t.background;
 
     // A step as the sidebar draws a conversation: its mark (✓ done, ● now,
@@ -152,7 +168,11 @@ export default class ReviewSide extends View {
       .child(div().pl(19).text_size(10.5).text_color(t.dim).child(s.sub));
 
     const go = (cx) => {
+      const again = `${Date.now()}-${Math.random()}`;
       if (action.go === "files" || action.go === "guide") setShared(TAB, action.go);
+      else if (action.go === "form") openOverlay({ mod: "review-page", kind: "dialog", width: 640, height: 560, props: { part: "submit", event: "COMMENT" } });
+      else if (action.go === "accept") setShared(POST_ASK, { ...posted, accept_head: posted.head, nonce: again });
+      else if (action.go === "again") setShared(POST_ASK, { ...posted, nonce: again });
       else if (action.go === "next-part") {
         const index = (part?.index ?? 0) + 1;
         const seen = part?.seen ?? [];
