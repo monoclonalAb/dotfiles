@@ -7,8 +7,8 @@
 // the Spaces tree shows one computer's Spaces at a time, and the environment
 // keys stay on that computer. Focus moves it, so C-a u reaching another
 // computer's conversation switches the view there. Closing the Space you are in
-// does not: the app shows the next Space in its own list, so this goes back to
-// the computer and environment you were in (afterClose).
+// does not: the app shows the next Space in its own list, so this goes to the
+// sidebar row that takes its place (afterClose).
 //
 //   spaces-env.toggle           the other environment's most recent Space
 //   spaces-env.send             move the current Space, or every Space picked in
@@ -257,15 +257,18 @@ export function machineTarget(state, machine, order) {
   return pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
 }
 
-// The Space you were in closed and the app showed `now`, the next one in its own
-// list, which may be on another computer or in the other environment. `state`
-// shows where you were. Where to go instead: that environment's most recent
-// Space on that computer, else the other environment's there; null to stay.
-// Not `last`: the app's choice may have been recorded there already.
-export function afterClose(state, order, now) {
-  if (state.assign[now] === state.active && machineOf(now) === (state.machine ?? null)) return null;
-  const here = onMachine(order, state.machine);
-  const to = pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
+// The Space you were in (`was`) closed and the app showed `now`, the next one in
+// its own list, which may be anywhere, even on another computer. `state` shows
+// where you were; `before` is the sidebar's order while `was` was in it, `order`
+// the live Spaces now. Where to go instead: the row that moves up into its place
+// among that environment's Spaces on that computer, else the row above it, else
+// the other environment's most recent Space there; null to stay.
+export function afterClose(state, before, order, was, now) {
+  const live = new Set(order);
+  const rows = before.filter((id) => id === was || ((state.assign[id] ?? DEFAULT_ENV) === state.active && machineOf(id) === (state.machine ?? null)));
+  const at = rows.indexOf(was);
+  const near = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].find((id) => live.has(id));
+  const to = near ?? pickTarget(state, other(state.active), onMachine(order, state.machine));
   return to && to !== now ? to : null;
 }
 
@@ -391,9 +394,12 @@ export default class SpacesEnv extends View {
     // Until the app shows where afterClose goes, the Space it showed is no choice of yours.
     if (this.back && current !== this.back.from) this.back = null;
     if (current && current !== this.focus && !this.back) {
-      // The Space you leave and where you were, in case the app moved you because
-      // it closed: it may drop it from spaces() a frame or two later.
-      this.left = this.focus ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine } : null;
+      // The Space you leave, where you were and the sidebar's order then, in case
+      // the app moved you because it closed: it may drop it from spaces() a frame
+      // or two later.
+      this.left = this.focus
+        ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine, order: this.seen ?? order }
+        : null;
       this.focus = current;
       if (!this.left || live.has(this.left.id)) state = planFocused(state, current);
     }
@@ -401,11 +407,12 @@ export default class SpacesEnv extends View {
     if (left && (current !== left.to || Date.now() - left.at > CLOSE_MS)) this.left = null;
     else if (left && !live.has(left.id)) {
       this.left = null;
-      const to = afterClose({ ...state, active: left.active, machine: left.machine }, order, current);
+      const to = afterClose({ ...state, active: left.active, machine: left.machine }, left.order, order, left.id, current);
       if (to) this.back = { from: current, to };
       state = planFocused(state, to ?? current);
       this.focus = to ?? current;
     }
+    this.seen = order;
     if (!same(state, normalise(shared(KEY)))) setShared(KEY, state);
     return { state, order, current };
   }
