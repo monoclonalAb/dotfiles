@@ -467,9 +467,10 @@ makes a Space on the computer of the one you are in, and so does `C-a t`
 ([Popups](#popups)). [Mission control](#mission-control) follows the computer too. The
 [`spaces-env`](../herdr-app/mods/spaces-env/main.js) mod keeps the choice.
 
-Closing the Space you are in keeps you on its computer and in its environment.
-The app alone shows the next Space in its own list, which lists this Mac's
-Spaces first, then the other Mac's. Example, Personal on this Mac:
+Closing the Space you are in keeps you on its computer while that has a Space
+left, and in its environment while that has one there. The app alone shows the
+next Space in its own list, which lists this Mac's Spaces first, then the other
+Mac's. Example, Personal on this Mac:
 
 1. 10:00: you are in `fix login`, this Mac's last Space in that list.
 2. 10:01: `C-a C-g` removes its worktree, and the app shows `dotfiles` on

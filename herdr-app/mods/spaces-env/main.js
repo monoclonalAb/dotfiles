@@ -259,12 +259,13 @@ export function machineTarget(state, machine, order) {
 
 // The Space you were in closed and the app showed `now`, the next one in its own
 // list, which may be on another computer or in the other environment. `state`
-// shows where you were. Where to go instead: the Space last used on that
-// computer, in that environment if it has one left there (machineTarget); null
-// to stay.
+// shows where you were. Where to go instead: that environment's most recent
+// Space on that computer, else the other environment's there; null to stay.
+// Not `last`: the app's choice may have been recorded there already.
 export function afterClose(state, order, now) {
   if (state.assign[now] === state.active && machineOf(now) === (state.machine ?? null)) return null;
-  const to = machineTarget(state, state.machine, order);
+  const here = onMachine(order, state.machine);
+  const to = pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
   return to && to !== now ? to : null;
 }
 
