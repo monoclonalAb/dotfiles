@@ -6,7 +6,9 @@
 // It also keeps the active computer (terminal Herdr's C-a ' machine switch):
 // the Spaces tree shows one computer's Spaces at a time, and the environment
 // keys stay on that computer. Focus moves it, so C-a u reaching another
-// computer's conversation switches the view there.
+// computer's conversation switches the view there. Closing the Space you are in
+// does not: the app shows the next Space in its own list, so this goes back to
+// the computer and environment you were in (afterClose).
 //
 //   spaces-env.toggle           the other environment's most recent Space
 //   spaces-env.send             move the current Space, or every Space picked in
@@ -255,6 +257,17 @@ export function machineTarget(state, machine, order) {
   return pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
 }
 
+// The Space you were in closed and the app showed `now`, the next one in its own
+// list, which may be on another computer or in the other environment. `state`
+// shows where you were. Where to go instead: the Space last used on that
+// computer, in that environment if it has one left there (machineTarget); null
+// to stay.
+export function afterClose(state, order, now) {
+  if (state.assign[now] === state.active && machineOf(now) === (state.machine ?? null)) return null;
+  const to = machineTarget(state, state.machine, order);
+  return to && to !== now ? to : null;
+}
+
 // Switch computers. `computers`: this one (null) and the connected others, in
 // sidebar order; `step` +1 / -1 moves along them (wrapping), or `to` names one.
 // Returns { state, dest, target }, or { stay: true } when there is nowhere else to go.
@@ -286,6 +299,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Another computer's app state, from its home; how often it is read.
 const OWNER_FILE = ".config/herdr-app/shared.json";
 const PULL_MS = 15000;
+// How long after you leave a Space its closing still counts as why you left.
+const CLOSE_MS = 2000;
 const PILL_GAP = 2; // px between the labels
 const PILL_SPRING = { response: 220, damping: 0.9 }; // the highlight's slide
 
@@ -372,9 +387,23 @@ export default class SpacesEnv extends View {
     const known = new Set(machines().map((m) => m.name ?? null));
     if (state.machine && known.size && !known.has(state.machine)) state = { ...state, machine: null };
     const current = spaces().find((s) => s.active)?.id ?? null;
-    if (current && current !== this.focus) {
-      state = planFocused(state, current);
+    // Until the app shows where afterClose goes, the Space it showed is no choice of yours.
+    if (this.back && current !== this.back.from) this.back = null;
+    if (current && current !== this.focus && !this.back) {
+      // The Space you leave and where you were, in case the app moved you because
+      // it closed: it may drop it from spaces() a frame or two later.
+      this.left = this.focus ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine } : null;
       this.focus = current;
+      if (!this.left || live.has(this.left.id)) state = planFocused(state, current);
+    }
+    const left = this.left;
+    if (left && (current !== left.to || Date.now() - left.at > CLOSE_MS)) this.left = null;
+    else if (left && !live.has(left.id)) {
+      this.left = null;
+      const to = afterClose({ ...state, active: left.active, machine: left.machine }, order, current);
+      if (to) this.back = { from: current, to };
+      state = planFocused(state, to ?? current);
+      this.focus = to ?? current;
     }
     if (!same(state, normalise(shared(KEY)))) setShared(KEY, state);
     return { state, order, current };
@@ -492,9 +521,19 @@ export default class SpacesEnv extends View {
     }
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const { state } = this.sync();
+    // Go there after this frame, not while drawing it.
+    if (this.back && !this.back.sent) {
+      const back = this.back;
+      back.sent = true;
+      cx.timer.after(0, (cx) => {
+        if (this.back !== back) return;
+        try { run("space.select", { id: back.to }); } finally { this.back = null; }
+        cx.notify();
+      });
+    }
     const widths = this.widths ?? {}; // px at zoom 1, from on_size_change
     const measured = ENVS.every((env) => widths[env] > 0);
     const left = ENVS.slice(0, ENVS.indexOf(state.active)).reduce((x, env) => x + widths[env] + PILL_GAP, 0);
