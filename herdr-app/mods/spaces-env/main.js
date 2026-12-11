@@ -10,7 +10,8 @@
 //
 //   spaces-env.toggle           the other environment's most recent Space
 //   spaces-env.send             move the current Space, or every Space picked in
-//                               the sidebar, to the other environment (C-a :)
+//                               the sidebar, to the other environment; you stay
+//                               in the Space you are in (C-a :)
 //   spaces-env.move:<env>=<id>,<id>  move those Spaces there (the sidebar's group bar and menu)
 //   spaces-env.close            close the current Space (the app asks), or ask
 //                               once and close every picked Space (C-a D)
@@ -130,20 +131,13 @@ export function pickTarget(state, env, order) {
     ?? order.find((id) => state.assign[id] === env) ?? null;
 }
 
-// The environment a toggle leaves. Focus normally keeps `active` in step with the
-// focused Space; when they differ and the stored environment still has members,
-// the focused Space wins. An empty stored environment is the limbo left by
-// toggling into it, and the stored value wins so the next toggle returns.
-export function currentEnv(state, focusedId, order) {
-  const focusedEnv = state.assign[focusedId];
-  if (ENVS.includes(focusedEnv) && focusedEnv !== state.active && order.some((id) => state.assign[id] === state.active)) return focusedEnv;
-  return state.active;
-}
-
-// `order`: this computer's Spaces. `everywhere`: every computer's; when this one
-// has none of the other environment, its most recent Space on another computer.
+// Toggle away from the environment shown (`active`), also when the focused Space
+// belongs to the other one, as after C-a : or in the limbo of toggling into an
+// empty environment. `order`: this computer's Spaces. `everywhere`: every
+// computer's; when this one has none of the other environment, its most recent
+// Space on another computer.
 export function planToggle(state, order, focusedId, everywhere = order) {
-  const from = currentEnv(state, focusedId, order);
+  const from = state.active;
   let next = focusedId ? touch(state, focusedId) : state;
   const dest = other(from);
   const target = pickTarget(next, dest, order) ?? pickTarget(next, dest, everywhere);
@@ -151,8 +145,8 @@ export function planToggle(state, order, focusedId, everywhere = order) {
   return { state: next, dest, target };
 }
 
-// Move a Space to the other environment; stay in the source when it has another
-// Space (remaining), else follow the moved Space.
+// Move a Space to the other environment. You stay in it; the view stays in the
+// source environment while that has another Space here (remaining), else follows it.
 export function planSend(state, order, id) {
   const src = state.assign[id] ?? DEFAULT_ENV;
   const dest = other(src);
@@ -162,9 +156,9 @@ export function planSend(state, order, id) {
   return { state: next, src, dest, remaining };
 }
 
-// Move several Spaces to `dest` (the sidebar's group bar). Only the Space you
-// are in (`current`) changes where you are, as with planSend: stay in its
-// environment at its most recent Space left (remaining), else follow it.
+// Move several Spaces to `dest` (the sidebar's group bar). You stay in the Space
+// you are in (`current`); when it moves, the view stays in its environment while
+// that has a Space left (remaining), else follows it, as with planSend.
 export function planMove(state, order, ids, dest, current) {
   const moved = [...new Set(ids)].filter((id) => (state.assign[id] ?? DEFAULT_ENV) !== dest);
   // Backwards, so the first id ends up the most recent there.
@@ -405,7 +399,6 @@ export default class SpacesEnv extends View {
     for (const id of plan.moved) this.tell(id, env);
     const what = plan.moved.length === 1 ? spaces().find((s) => s.id === plan.moved[0])?.name ?? plan.moved[0] : `${plan.moved.length} Spaces`;
     notify({ title: `Sent ${what} to ${title(env)}`, level: "info", timeout: 2500 });
-    if (plan.remaining) this.select(plan.remaining, plan.state);
   }
 
   select(id, state, label) {
@@ -456,7 +449,6 @@ export default class SpacesEnv extends View {
         return notify({ title: `Sent ${name(current)} to ${title(plan.dest)}`, body: `${title(plan.src)} is empty.`, level: "info" });
       }
       notify({ title: `Sent ${name(current)} to ${title(plan.dest)}`, level: "info", timeout: 2500 });
-      this.select(plan.remaining, plan.state);
     } else if (command === "move") {
       const at = value.indexOf("=");
       const env = value.slice(0, at);
