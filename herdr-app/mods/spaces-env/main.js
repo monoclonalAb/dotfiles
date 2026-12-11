@@ -145,28 +145,24 @@ export function planToggle(state, order, focusedId, everywhere = order) {
   return { state: next, dest, target };
 }
 
-// Move a Space to the other environment. You stay in it; the view stays in the
-// source environment while that has another Space here (remaining), else follows it.
+// Move a Space to the other environment. You stay in it; the view keeps the
+// environment it shows while that has a Space here (remaining), else shows dest.
 export function planSend(state, order, id) {
   const src = state.assign[id] ?? DEFAULT_ENV;
   const dest = other(src);
-  let next = assign(state, id, dest);
-  const remaining = pickTarget(next, src, order);
-  next = { ...next, active: remaining ? src : dest };
-  return { state: next, src, dest, remaining };
+  const next = assign(state, id, dest);
+  const remaining = pickTarget(next, state.active, order);
+  return { state: { ...next, active: remaining ? state.active : dest }, src, dest, remaining };
 }
 
 // Move several Spaces to `dest` (the sidebar's group bar). You stay in the Space
-// you are in (`current`); when it moves, the view stays in its environment while
-// that has a Space left (remaining), else follows it, as with planSend.
-export function planMove(state, order, ids, dest, current) {
+// you are in; the view keeps its environment while that has a Space here, else
+// shows dest, as with planSend.
+export function planMove(state, order, ids, dest) {
   const moved = [...new Set(ids)].filter((id) => (state.assign[id] ?? DEFAULT_ENV) !== dest);
   // Backwards, so the first id ends up the most recent there.
   const next = [...moved].reverse().reduce((s, id) => assign(s, id, dest), state);
-  if (!moved.includes(current)) return { state: next, moved, dest, remaining: null };
-  const src = state.assign[current] ?? DEFAULT_ENV;
-  const remaining = pickTarget(next, src, order);
-  return { state: { ...next, active: remaining ? src : dest }, moved, dest, remaining };
+  return { state: { ...next, active: pickTarget(next, state.active, order) ? state.active : dest }, moved, dest };
 }
 
 // The question before closing several Spaces at once: which ones (`names`, at
@@ -391,9 +387,9 @@ export default class SpacesEnv extends View {
   }
 
   // Several Spaces to `env` (planMove), telling other computers' apps.
-  moveGroup(ids, env, state, here, current) {
+  moveGroup(ids, env, state, here) {
     this.unpick();
-    const plan = planMove(state, here, ids, env, current);
+    const plan = planMove(state, here, ids, env);
     if (!plan.moved.length) return;
     setShared(KEY, plan.state);
     for (const id of plan.moved) this.tell(id, env);
@@ -439,7 +435,7 @@ export default class SpacesEnv extends View {
       if (!plan.target) return notify({ title: `${machineTitle(plan.dest)} has no Spaces`, body: "Click New space there in the sidebar.", level: "info" });
       this.select(plan.target, plan.state, machineTitle(plan.dest));
     } else if (command === "send" && this.picks().length) {
-      this.moveGroup(this.picks(), other(state.active), state, here, current);
+      this.moveGroup(this.picks(), other(state.active), state, here);
     } else if (command === "send") {
       if (!current) return notify({ title: "No current Space to send", level: "warning" });
       const plan = planSend(state, here, current);
@@ -453,7 +449,7 @@ export default class SpacesEnv extends View {
       const at = value.indexOf("=");
       const env = value.slice(0, at);
       if (at < 0 || !ENVS.includes(env)) throw new Error(`move needs <env>=<space id>,<space id>, got ${value}`);
-      this.moveGroup(this.live(value.slice(at + 1)), env, state, here, current);
+      this.moveGroup(this.live(value.slice(at + 1)), env, state, here);
     } else if (command === "close") {
       const ids = value ? this.live(value) : this.picks();
       // Nothing picked: the app's own close of the Space you are in, as the key did.
