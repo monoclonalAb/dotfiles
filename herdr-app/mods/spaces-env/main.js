@@ -398,7 +398,7 @@ export default class SpacesEnv extends View {
       // the app moved you because it closed: it may drop it from spaces() a frame
       // or two later.
       this.left = this.focus
-        ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine, order: this.seen ?? order }
+        ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine, order: this.rows ?? order }
         : null;
       this.focus = current;
       if (!this.left || live.has(this.left.id)) state = planFocused(state, current);
@@ -412,7 +412,7 @@ export default class SpacesEnv extends View {
       state = planFocused(state, to ?? current);
       this.focus = to ?? current;
     }
-    this.seen = order;
+    if (current) this.rows = order;
     if (!same(state, normalise(shared(KEY)))) setShared(KEY, state);
     return { state, order, current };
   }
