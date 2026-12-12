@@ -218,10 +218,11 @@ spike` and `beacon`, in that order, and you in `fix login`:
    sidebar). The picks go, as in Finder.
 
 **Close… / `C-a D`** asks once ("Close 2 Spaces?", naming them and what that
-ends) and closes them. **Move to Work / `C-a :`** sends them to Work; had the
-Space you are in gone too, you would stay in Personal at the Space you used
-last there, or follow them when Personal had none left. Folders and branches
-stay in both cases.
+ends) and closes them. **Move to Work / `C-a :`** sends them to Work. You stay
+in the Space you are in, also when it went too: Personal still shows, with that
+Space in the sidebar until you leave it, and `C-a ;` then shows Work. Only when
+Personal has no Space left on this computer does Work show instead. Folders and
+branches stay in both cases.
 
 Conversations work the same way. Shift-click from the conversation you are
 in, then right-click one of the picked rows: **Save 2 conversations for
@@ -410,7 +411,7 @@ change tabs or move worktrees.
 | `C-a u` / `C-a U` | Next conversation needing you / back to where the jumps started |
 | `C-a m` | Save this conversation for later (sidebar's Saved) until you reply; again: unsave it, marked read. With [conversations picked](#several-spaces-or-conversations-at-once), all of them |
 | `C-a o` | The conversation that most recently came to need you (terminal Herdr: the latest notification's pane) |
-| `C-a ;` / `C-a :` | Toggle Personal/Work / send this Space, or [every picked one](#several-spaces-or-conversations-at-once), to the other one |
+| `C-a ;` / `C-a :` | Toggle Personal/Work / send this Space, or [every picked one](#several-spaces-or-conversations-at-once), to the other one, staying in your Space |
 | `C-a D` | Close this Space (the app asks first), or ask once and close [every picked Space](#several-spaces-or-conversations-at-once) |
 | `C-a '` / `C-a "` | [Next / previous computer](#switching-computers), at the Space you last used there |
 | `C-a S-1..9`, `Ctrl+1..9`, `C-a S-←/→` | Spaces of the active environment on this computer, in sidebar order |
