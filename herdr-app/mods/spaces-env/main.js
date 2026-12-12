@@ -6,7 +6,9 @@
 // It also keeps the active computer (terminal Herdr's C-a ' machine switch):
 // the Spaces tree shows one computer's Spaces at a time, and the environment
 // keys stay on that computer. Focus moves it, so C-a u reaching another
-// computer's conversation switches the view there.
+// computer's conversation switches the view there. Closing the Space you are in
+// does not: the app shows the next Space in its own list, so this goes to the
+// sidebar row that takes its place (afterClose).
 //
 //   spaces-env.toggle           the other environment's most recent Space
 //   spaces-env.send             move the current Space, or every Space picked in
@@ -245,6 +247,21 @@ export function machineTarget(state, machine, order) {
   return pickTarget(state, state.active, here) ?? pickTarget(state, other(state.active), here);
 }
 
+// The Space you were in (`was`) closed and the app showed `now`, the next one in
+// its own list, which may be anywhere, even on another computer. `state` shows
+// where you were; `before` is the sidebar's order while `was` was in it, `order`
+// the live Spaces now. Where to go instead: the row that moves up into its place
+// among that environment's Spaces on that computer, else the row above it, else
+// the other environment's most recent Space there; null to stay.
+export function afterClose(state, before, order, was, now) {
+  const live = new Set(order);
+  const rows = before.filter((id) => id === was || ((state.assign[id] ?? DEFAULT_ENV) === state.active && machineOf(id) === (state.machine ?? null)));
+  const at = rows.indexOf(was);
+  const near = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].find((id) => live.has(id));
+  const to = near ?? pickTarget(state, other(state.active), onMachine(order, state.machine));
+  return to && to !== now ? to : null;
+}
+
 // Switch computers. `computers`: this one (null) and the connected others, in
 // sidebar order; `step` +1 / -1 moves along them (wrapping), or `to` names one.
 // Returns { state, dest, target }, or { stay: true } when there is nowhere else to go.
@@ -276,6 +293,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Another computer's app state, from its home; how often it is read.
 const OWNER_FILE = ".config/herdr-app/shared.json";
 const PULL_MS = 15000;
+// How long after you leave a Space its closing still counts as why you left.
+const CLOSE_MS = 2000;
 const PILL_GAP = 2; // px between the labels
 const PILL_SPRING = { response: 220, damping: 0.9 }; // the highlight's slide
 
@@ -362,10 +381,28 @@ export default class SpacesEnv extends View {
     const known = new Set(machines().map((m) => m.name ?? null));
     if (state.machine && known.size && !known.has(state.machine)) state = { ...state, machine: null };
     const current = spaces().find((s) => s.active)?.id ?? null;
-    if (current && current !== this.focus) {
-      state = planFocused(state, current);
+    // Until the app shows where afterClose goes, the Space it showed is no choice of yours.
+    if (this.back && current !== this.back.from) this.back = null;
+    if (current && current !== this.focus && !this.back) {
+      // The Space you leave, where you were and the sidebar's order then, in case
+      // the app moved you because it closed: it may drop it from spaces() a frame
+      // or two later.
+      this.left = this.focus
+        ? { id: this.focus, to: current, at: Date.now(), active: state.active, machine: state.machine, order: this.rows ?? order }
+        : null;
       this.focus = current;
+      if (!this.left || live.has(this.left.id)) state = planFocused(state, current);
     }
+    const left = this.left;
+    if (left && (current !== left.to || Date.now() - left.at > CLOSE_MS)) this.left = null;
+    else if (left && !live.has(left.id)) {
+      this.left = null;
+      const to = afterClose({ ...state, active: left.active, machine: left.machine }, left.order, order, left.id, current);
+      if (to) this.back = { from: current, to };
+      state = planFocused(state, to ?? current);
+      this.focus = to ?? current;
+    }
+    if (current) this.rows = order;
     if (!same(state, normalise(shared(KEY)))) setShared(KEY, state);
     return { state, order, current };
   }
@@ -480,9 +517,19 @@ export default class SpacesEnv extends View {
     }
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const { state } = this.sync();
+    // Go there after this frame, not while drawing it.
+    if (this.back && !this.back.sent) {
+      const back = this.back;
+      back.sent = true;
+      cx.timer.after(0, (cx) => {
+        if (this.back !== back) return;
+        try { run("space.select", { id: back.to }); } finally { this.back = null; }
+        cx.notify();
+      });
+    }
     const widths = this.widths ?? {}; // px at zoom 1, from on_size_change
     const measured = ENVS.every((env) => widths[env] > 0);
     const left = ENVS.slice(0, ENVS.indexOf(state.active)).reduce((x, env) => x + widths[env] + PILL_GAP, 0);

@@ -468,6 +468,21 @@ makes a Space on the computer of the one you are in, and so does `C-a t`
 ([Popups](#popups)). [Mission control](#mission-control) follows the computer too. The
 [`spaces-env`](../herdr-app/mods/spaces-env/main.js) mod keeps the choice.
 
+Closing the Space you are in leaves you at the same place in the sidebar: in
+the row that moves up into its place, or the row above when it was the last.
+The app alone shows the next Space in its own list, which can be far away: that
+list has this Mac's Spaces first, then the other Mac's, whatever their
+environment. Example, a sidebar of `ckc-de04` and its worktrees `fix-a`, `fix-b`
+and `fix-c`:
+
+1. 10:00: you are in `fix-b`. `C-a C-g` removes its worktree.
+2. `fix-b` goes, `fix-c` moves up into its row, and you are in `fix-c`.
+3. 10:05: `C-a C-g` in `fix-c`, now the last row: you are in `fix-a`.
+
+With no Space of that environment left on that computer, you go to the other
+environment's latest one there; with none at all there, you stay where the app
+went.
+
 **Zoom (`C-a z`).** In the `eric` layout, `pane-keys` keeps the zoomed pane and
 the pane you type into the same, as tmux does. The app alone would move focus
 to a pane its zoom hides, so you would type into a pane you cannot see.
