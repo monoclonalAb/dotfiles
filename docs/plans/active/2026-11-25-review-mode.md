@@ -328,7 +328,7 @@ Rules:
 - [x] Step 3 (#50)
 - [x] Step 4 (#76; gate passed)
 - [x] Step 9 (#81)
-- [ ] Step 10
+- [x] Step 10 (#83)
 - [ ] Step 5
 - [x] Step 6 (#80; no gate needed)
 - [ ] Step 7
@@ -358,6 +358,14 @@ Rules:
   reply's findings are kept with the tour for step 5, not shown. Proposed.
 - **Where the tour shows:** the overview above the description; a Guide tab
   after Files, in the checklist's order. Proposed.
+- **Findings (step 5):** a finding's id comes from its file, its line's words and
+  its title; a new snapshot carries the last one's open findings by finding
+  those words again (open on the new line, else stale, never fixed), and marks
+  are kept per pull request by id, so they survive pushes. Sandbox PR #2's two
+  planted bugs were found on their lines (GPT-6.2 Sol, red), and after a fix to
+  one, it went stale while the other stayed open. Overlap with Devin's comments
+  on adm01-debug/Promo_Design_V2 #60, Oamprakash/ReferralApp #31 and
+  adm01-debug/Hello_V3 #61: 3 of 10 (2 of 4, 1 of 2, 0 of 4). Proposed.
 - **Posting (step 10):** your login posts; `review-nav` runs each post once
   per confirmation; a restart resumes with `--resume`, which never sends again
   a step whose answer was lost and that GitHub doesn't show. Replies join the
