@@ -16,6 +16,7 @@ Opt-in Pi extension that streams replies and comments on a `little-404-lads` tri
 3. Delivers each new message with `pi.sendMessage(..., { triggerTurn: true })` (`deliverAs: "steer"` for direct question answers, `"followUp"` for general comments), wrapped in `<board_message>` tags as untrusted evidence data.
 4. Reconnects with exponential backoff (`2s` to `30s`) and `--after <lastMessageId>` after sleep or tunnel drops, deduplicating by message ID so missed replies arrive once.
 5. Does nothing in sessions where `/watch` is not turned on.
+6. `park-idle` still parks an idle Pi session after two hours (its `gcloud` child reads a piped unix socket, like an MCP server), stopping the watch while parked; reopening the session resumes the watch with `--after <lastMessageId>` so replies posted while parked still arrive once.
 
 ## Verification
 
