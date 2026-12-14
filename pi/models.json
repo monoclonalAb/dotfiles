@@ -115,6 +115,13 @@
           }
         }
       }
+    },
+    "openai-codex": {
+      "modelOverrides": {
+        "gpt-6.3-astra": {
+          "contextWindow": 1000000
+        }
+      }
     }
   }
 }

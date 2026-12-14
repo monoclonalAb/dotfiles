@@ -64,6 +64,12 @@ credited billing account with location `global`. The project ID is stored in
 summariser's working notes ("Thinking Process: 1. Analyze the Request…"), shown
 as they arrive. Neon's do not.
 
+GPT-6.3 Astra on Codex (`openai-codex/gpt-6.3-astra`) is in the `Ctrl+P` cycle at
+high reasoning. A `modelOverrides` entry in `pi/models.json` raises its context
+window from Pi's built-in 272K to 1M tokens, so Pi compacts later. Input above
+272K is billed at the higher tier. If Codex rejects a long request, Pi compacts
+and retries once.
+
 ### Extensions
 
 Global extensions live in [`pi/extensions/`](../pi/extensions/). Read its
