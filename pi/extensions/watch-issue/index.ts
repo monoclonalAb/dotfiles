@@ -191,8 +191,8 @@ function escapeTag(value: string): string {
   return value.replaceAll("<", "&lt;");
 }
 
-function singleLine(value: string): string {
-  return escapeTag(value.replace(/[\r\n]+/g, " ").trim());
+function singleLine(value: unknown): string {
+  return escapeTag(String(value ?? "").replace(/[\r\n]+/g, " ").trim());
 }
 
 export function formatBoardEvent(event: WatchMessageEvent): string {
@@ -220,6 +220,10 @@ export function formatBoardEvent(event: WatchMessageEvent): string {
   ].join("\n");
 }
 
+function isNullableString(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === "string";
+}
+
 function isWatchEvent(value: unknown): value is WatchEvent {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
@@ -230,8 +234,15 @@ function isWatchEvent(value: unknown): value is WatchEvent {
     return (
       typeof record.issueId === "number" &&
       typeof record.messageId === "number" &&
+      typeof record.issueTitle === "string" &&
+      typeof record.kind === "string" &&
+      typeof record.createdAt === "string" &&
+      (record.threadId === null || typeof record.threadId === "number") &&
       typeof record.body === "string" &&
-      typeof record.senderName === "string"
+      typeof record.senderName === "string" &&
+      isNullableString(record.status) &&
+      isNullableString(record.priority) &&
+      isNullableString(record.previousPriority)
     );
   }
   return false;
@@ -333,6 +344,7 @@ export function registerWatchIssue(pi: ExtensionAPI, options: WatchExtensionOpti
       if (watch.lastMessageId !== undefined && parsed.messageId <= watch.lastMessageId) {
         return;
       }
+      const content = formatBoardEvent(parsed);
       watch.lastMessageId = parsed.messageId;
       pi.appendEntry(ENTRY_TYPE, {
         action: "cursor",
@@ -342,7 +354,7 @@ export function registerWatchIssue(pi: ExtensionAPI, options: WatchExtensionOpti
       pi.sendMessage(
         {
           customType: ENTRY_TYPE,
-          content: formatBoardEvent(parsed),
+          content,
           display: true,
           details: {
             issueId: parsed.issueId,

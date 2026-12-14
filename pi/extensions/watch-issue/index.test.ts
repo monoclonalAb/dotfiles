@@ -257,6 +257,16 @@ describe("registerWatchIssue lifecycle", () => {
         previousPriority: null,
       })}\n`,
     );
+    // Incomplete / malformed issue.message lines must be ignored without advancing the cursor.
+    firstChild.stdout.write(
+      `${JSON.stringify({
+        type: "issue.message",
+        issueId: 412,
+        messageId: 595,
+        body: "Missing title and kind",
+        senderName: "Investigator",
+      })}\n`,
+    );
     await flush();
 
     expect(harness.sentMessages).toHaveLength(1);
