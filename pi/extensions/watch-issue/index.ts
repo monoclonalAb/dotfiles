@@ -560,7 +560,8 @@ export function registerWatchIssue(pi: ExtensionAPI, options: WatchExtensionOpti
       scheduleReconnect(detail);
     });
 
-    // Begin MCP 2026-07-28 capability discovery.
+    // Begin MCP 2026-07-28 capability discovery (arm watchdog so stalled handshakes retry).
+    armWatchdog();
     writeJsonRpc({
       jsonrpc: "2.0",
       id: DISCOVER_ID,
