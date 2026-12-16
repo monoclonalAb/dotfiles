@@ -2,7 +2,8 @@
 
 **Status:** Complete
 **Scope:** `bin/dotfiles-link`, `pi/extensions/selective-skills.ts`,
-`pi/skills/pr/`, `pi/prompts/rho.md`, `omp/TOOLING.md`, docs; the private
+`pi/skills/pr/`, `pi/prompts/rho.md`, `omp/TOOLING.md`,
+`lib/workspace-context-mcp/`, docs; the private
 `~/dotfiles-work` repository and its links under `~/.pi/agent/skills/`,
 `~/Desktop/projects/DE/` and `~/.herdr/worktrees/`.
 
@@ -65,6 +66,11 @@ This public repository keeps only generic hooks and paths.
   (repository root) — passed, 30 tests; the new `--repo` test fails on the
   previous script.
 - `node --test pi/extensions/selective-skills.test.mjs` — passed.
+- `node --test lib/workspace-context-mcp/*.test.mjs` — passed, 36 tests; the
+  new symlink test fails on the previous `layers.mjs`, which listed the linked
+  guides and cards with `Dirent.isFile()` and found none.
+  `bin/workspace-context-mcp doctor` on the real workspace: 34 cards and
+  6 guides.
 - Both `links` files applied to one empty temporary home, then both checks —
   passed, nothing to review.
 - Real Pi SDK sessions with a fake model: review-tier loaded in a DE repository
