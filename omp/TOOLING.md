@@ -58,8 +58,7 @@ Do not install these duplicate plugins: `pi-mcp-adapter` and `pi-mcp-extension` 
 
 - Read-only MCP servers: `gcloud` (`@google-cloud/gcloud-mcp@0.5.3`) and `gcp-observability` (`@google-cloud/observability-mcp@0.2.3`). The gcloud server is constrained by `~/dotfiles/omp/gcloud-mcp-allowlist.json`.
 - To widen the gcloud scope, obtain the canonical command path with `gcloud meta lint-gcloud-commands --command-string "gcloud …"`, add that exact path to `allow`, then run `/mcp reload`. Prefix matching is release-track-specific: `beta run services describe` needs its own allowlist entry.
-- Project map: `habithealth-de01`, `habithealth-de02`, and `habithealth-de03` use `habithealth`; `de-dashboard` uses `eai-internal`; `raywhite-ai` uses `raywhite-417614`; `rock-rubble-ai` uses `rockandrubble`; `base-DE-template` uses the placeholder in `.everyday.json`. All Cloud Run services use `us-central1`.
-- KPI telemetry—Pub/Sub `kpi-events` and BigQuery `eai-internal.kpi.kpi_events`—always lives in `eai-internal`, regardless of the DE's own project. Pass `--project` explicitly on every gcloud call: the default is `eai-internal` and otherwise can silently return another project's resources.
+- Which project each work repository uses, and where KPI telemetry lives, is in the private work set-up: `~/Desktop/projects/DE/agents/infra-and-deploy.md`. Pass `--project` explicitly on every gcloud call; the default project can silently return another project's resources.
 - BigQuery is intentionally outside the MCP; use `bq --project_id=<project> …` from bash.
 - Reauthenticate with `gcloud auth login` for gcloud CLI credentials and `gcloud auth application-default login` for observability ADC. The organisation's reauthentication policy expires both sets together.
 - The SDK lives at `~/google-cloud-sdk`, exposed through symlinks in `~/.local/bin`.

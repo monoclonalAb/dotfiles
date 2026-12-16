@@ -124,6 +124,10 @@ script) keeps runtime files that may land in the checkout from being linked:
 caches, Neovim's lockfile, tmux plugins, OMP's lockfile, and Pi credentials and
 model cache.
 
+On a work Mac, also clone the private work repository to `~/dotfiles-work` and
+link it the same way: `dotfiles-link --repo ~/dotfiles-work check`, then
+`apply`. It has its own `links` file; its README covers the rest.
+
 ## 8. Set up each tool
 
 **zsh and prompt**
