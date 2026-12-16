@@ -126,13 +126,34 @@ each important change the draft leaves out. Check each point yourself before
 changing the draft. If `pi-agent` is missing or fails, say the fresh check
 didn't run.
 
-## 5. Open or update
+## 5. Review tier
+
+Only when a `review-tier` skill is in your list of available skills. It comes
+from the private work repository and is on only in work sessions; skip this
+section when it isn't listed.
+
+1. Read the review-tier skill's `SKILL.md` from the location the list gives.
+2. Work out the suggested tier with its steps 1–4, from the diff and your
+   draft. Unlike its step 5, don't wait for my answer: open the PR first and
+   ask at the end. Count anything only I can confirm, such as a talk with a
+   teammate, as missing. For a T2, add its `**Review focus:**` line to the
+   draft.
+3. Label the PR with the suggested tier as its **Labels** section says, and
+   write `Chosen pending` in the block until I answer. An existing PR that
+   already has a tier label keeps it; if you would now suggest a different
+   tier, say so instead of relabelling.
+4. When I answer with a different tier, relabel the PR, fix or remove the
+   Review focus line, and follow its **Updating these rules**. Its files are
+   links; make those edits in `~/dotfiles-work/skills/review-tier/`.
+
+## 6. Open or update
 
 - Push the branch: `git push -u origin HEAD`. Never force-push unless I ask, and
   never skip hooks with `--no-verify`.
 - Write the body to a temporary file outside the repository and pass it with
   `--body-file`.
-- New PR: `gh pr create --draft --base <base> --title "<title>" --body-file <file>`.
+- New PR: `gh pr create --draft --base <base> --title "<title>" --body-file <file>`,
+  plus `--label <tier>` when section 5 suggested one.
   Open it ready for review only if I say so.
 - Existing PR: rewrite the body so it describes the PR as it is now, instead of
   adding an "Update" section, and change the title if it no longer fits. Keep
@@ -141,8 +162,8 @@ didn't run.
   status alone unless I ask.
 - If I ask for a review comment, such as `@codex review`, post it with
   `gh pr comment` once the PR exists.
-- Read back what GitHub has, `gh pr view --json url,title,body,baseRefName,isDraft,files`,
-  and check the body and file list are what you meant to publish.
+- Read back what GitHub has, `gh pr view --json url,title,body,baseRefName,isDraft,files,labels`,
+  and check the body, file list and labels are what you meant to publish.
 
 ## Screenshots
 
@@ -155,5 +176,6 @@ Only when I ask for images:
 3. Remove the images in a follow-up commit, so they are not in the final tree,
    and push.
 
-Finish with the PR URL and, in a line or two, anything left out of the PR or
-waiting on me.
+Finish with the PR URL; when section 5 ran, the review-tier skill's **Output**
+block and its question ("Agree, or give your preferred tier and why?"); and,
+in a line or two, anything left out of the PR or waiting on me.

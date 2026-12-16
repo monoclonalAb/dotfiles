@@ -46,7 +46,8 @@ function isAlwaysOn(skill: Skill): boolean {
 const FOLDER_SKILLS: { folder: string; skills: string[] }[] = [
   {
     folder: join(homedir(), "Desktop", "projects", "DE"),
-    skills: ["everyday-ai-frontend-styleguide"],
+    // review-tier comes from the private work repository (~/dotfiles-work).
+    skills: ["everyday-ai-frontend-styleguide", "review-tier"],
   },
 ];
 
