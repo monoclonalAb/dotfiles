@@ -7,7 +7,16 @@
 // Anything else ("Personal · dotfiles", "Marked read", "Resumed Pi") closes
 // at once, unseen, as does a /rho fan-out worker's "finished" alert: its
 // coordinator conversation reads it and tells you what matters (shared
-// "spaces-tree.fanout"). The sound for an alert is separate and still plays.
+// "spaces-tree.fanout").
+//
+// Herdr plays its alert sound itself, before this mod sees the alert, and
+// can't mute one agent. So a worker's finished turn stays silent this way:
+// settings.json's sounds.done names QUIET (a silent file), and this mod plays
+// DONE (Herdr's own finished sound, assets/sounds/done.mp3 from
+// herdrdev/herdr-app, Apache-2.0) for each finished alert it shows. Herdr
+// raises that alert only when it would have played the sound, so other
+// agents sound as before. With any other sounds.done, this mod plays nothing.
+// The "needs you" sound stays Herdr's.
 //
 // A kept notification looks like the shipped `toast` mod (copied from
 // Herdr 0.1.17's mods/toast/main.js): click it to run its action (go to the
@@ -15,7 +24,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, shared } from "herdr";
+import { props, closeOverlay, run, theme, shared, settings, playSound, checking } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -36,11 +45,20 @@ export function workerFinished(n, fan = {}) {
 
 export const shows = (n, fan = {}) => (isAlert(n) || n?.level === "error") && !workerFinished(n, fan);
 
+// Paths relative to ~/.config/herdr-app, as settings.json and playSound take them.
+export const QUIET = "mods/toast-filter/quiet.mp3";
+export const DONE = "mods/toast-filter/done.mp3";
+// Herdr's finished alert is level "info"; "needs you" is "error".
+export const rings = (n, fan = {}, sounds = {}) => sounds?.enabled !== false && sounds?.done === QUIET
+  && isAlert(n) && n.level !== "error" && shows(n, fan);
+
 export default class Toast extends View {
   init() {
     const p = props() ?? {};
-    this.hidden = !shows(p, shared(FANOUT) ?? {});
+    const fan = shared(FANOUT) ?? {};
+    this.hidden = !shows(p, fan);
     if (this.hidden && p.overlay) closeOverlay(p.overlay);
+    if (!checking() && rings(p, fan, settings()?.sounds)) playSound(DONE);
   }
 
   render(cx) {

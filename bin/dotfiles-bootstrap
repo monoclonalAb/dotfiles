@@ -228,6 +228,20 @@ else
         todo "Herdr app layout eric (showing ${layout})"
         $check || herdr-app do layout.switch --name eric >/dev/null || fail 'herdr-app layout.switch failed'
     fi
+    # Herdr's finished sound is a silent file; toast-filter plays the real one,
+    # except for /rho fan-out workers (docs/HERDR-APP.md#fan-outs). A sound
+    # picked in Settings > Alerts is left alone.
+    settings="$HOME/.config/herdr-app/settings.json" quiet=mods/toast-filter/quiet.mp3
+    done_sound=$(jq -r '.sounds.done // empty' "$settings" 2>/dev/null || true)
+    if [ "$done_sound" = "$quiet" ]; then
+        ok 'Herdr app finished sound (fan-out workers silent)'
+    elif [ -n "$done_sound" ]; then
+        ok "Herdr app finished sound: $done_sound (fan-out workers ring too)"
+    else
+        todo 'Herdr app finished sound (fan-out workers silent)'
+        $check || { jq --arg quiet "$quiet" '.sounds = ((.sounds // {enabled: true}) + {done: $quiet})' "$settings" >"$settings.tmp" &&
+            mv -f "$settings.tmp" "$settings"; } || { rm -f "$settings.tmp"; fail 'Herdr app finished sound: settings.json not written'; }
+    fi
 fi
 
 step 'Summary'

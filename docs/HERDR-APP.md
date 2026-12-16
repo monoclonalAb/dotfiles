@@ -292,9 +292,10 @@ stay out of the tree.
 A worker reports to its coordinator, and the coordinator tells you what
 matters, so a worker's finished turn is never ● To review: not in the band at
 the top, the status bar counts, `C-a u`, its dot or its pane header, and its
-"Pi finished" note is dropped (the sound still plays). A worker whose status
-file says `needs-you` or `blocked` counts as ◆ Needs you everywhere instead, and
-its note shows. Running workers still show under Running in the band. The
+"Pi finished" note and its sound are dropped. A worker whose status file says
+`needs-you` or `blocked` counts as ◆ Needs you everywhere instead, and its
+note and sound come through. So does a question in a worker's own window (◆):
+the app plays that sound itself. Running workers still show under Running in the band. The
 sidebar publishes the workers and their states (`spaces-tree.fanout`);
 `next-agent` and `toast-filter` read them.
 
@@ -329,9 +330,25 @@ Everything else is dropped: Space switches, `C-a m`'s "Saved until you reply", "
 Pi", the app's own info notes, and a fan-out worker's "Pi finished"
 ([Fan-outs](#fan-outs)). The `toast-filter` mod does this; the layout's
 `toast` field hands it every note, the app's and every mod's. Kept notes look like
-the app's own (`toast` mod, copied from 0.1.17). The alert sounds are separate and
-still play (Settings → Alerts). [Review mode](#review-mode) uses the same
-filter; another layout shows every note.
+the app's own (`toast` mod, copied from 0.1.17). [Review mode](#review-mode) uses
+the same filter; another layout shows every note.
+
+The app plays its alert sounds itself (Settings → Alerts), before any mod sees
+the alert, and cannot mute one agent. So the finished sound is moved into the
+filter:
+
+1. `settings.json` names a silent file as the finished sound:
+   `"sounds": { "enabled": true, "done": "mods/toast-filter/quiet.mp3" }`.
+   `dotfiles-bootstrap` sets it when no finished sound is set.
+2. 10:05: `fix login` finishes unseen. The app plays the silent file and
+   hands "Pi finished" to `toast-filter`.
+3. The note shows, so `toast-filter` plays the app's own finished sound (a copy
+   in [`mods/toast-filter/done.mp3`](../herdr-app/mods/toast-filter/done.mp3)).
+   A fan-out worker's note is dropped, and nothing plays.
+
+The "needs you" sound is unchanged. In another layout, finished turns are
+silent. Choosing another finished sound in Settings → Alerts turns this off:
+the app plays that sound for every agent, workers included.
 
 Each conversation has one dot. Example, three agents in one Space:
 
@@ -1116,7 +1133,8 @@ Terminal Herdr settings with no app equivalent:
   instead.
 - **Alerts:** the app's own sound and corner toast when an agent needs you or
   finishes unseen (Settings → Alerts); `ui.toast` settings do not apply, and the
-  `eric` layout shows only those notes and errors ([Notifications](#notifications)). The app
+  `eric` layout shows only those notes and errors, with no finished sound for a
+  fan-out worker ([Notifications](#notifications)). The app
   bundle includes macOS notification delivery, but whether it posts to
   Notification Center has not been checked here.
 - **Output after a reboot:** closing the window and updating the app or

@@ -172,7 +172,9 @@ application-bundle identity.
 (`open -a Herdr`): its first start writes `~/.config/herdr-app/` and installs
 herdr-core (`hc`). Then run `theme apply` and
 `herdr-app do layout.switch --name eric`; `dotfiles-bootstrap` does both when the
-app has started once. On a Mac where `Herdr.app` was installed by hand,
+app has started once, and also makes the app's finished sound silent so the
+`eric` layout can play it for everything but fan-out workers
+([Notifications](HERDR-APP.md#notifications)). On a Mac where `Herdr.app` was installed by hand,
 `brew install --cask --adopt herdr-app` once lets `brew bundle` own it. Details:
 [HERDR-APP.md](HERDR-APP.md).
 
