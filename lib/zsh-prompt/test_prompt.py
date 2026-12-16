@@ -11,7 +11,7 @@ from pathlib import Path
 P10K = Path(__file__).resolve().parents[2] / "zsh" / "p10k.zsh"
 THEME = Path("/opt/homebrew/share/powerlevel10k/powerlevel10k.zsh-theme")
 # A Herdr worktree as `git worktree add` names it: the branch, slashes as dashes.
-WORKTREE = ".herdr/worktrees/raywhite-crm-migration/task-audit-contact-merging-across-property-addresses"
+WORKTREE = ".herdr/worktrees/acmeshop-crm-migration/task-audit-contact-merging-across-property-addresses"
 BRANCH = "task/audit-contact-merging-across-property-addresses"
 
 

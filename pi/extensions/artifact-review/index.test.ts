@@ -58,12 +58,12 @@ describe("notes", () => {
         { kind: "page", note: "darker colours" },
       ],
     });
-    const text = formatBatch(batch, { title: "Cove October", file: "/a/cove/index.html", project: "/p/ckc", madeInSession: "/s/old.jsonl", thisSession: "/s/new.jsonl" });
+    const text = formatBatch(batch, { title: "Acme October", file: "/a/acme/index.html", project: "/p/acme", madeInSession: "/s/old.jsonl", thisSession: "/s/new.jsonl" });
     expect(text).toBe(
       [
-        '4 notes from reviewing the page "Cove October" in the browser.',
-        "File: /a/cove/index.html",
-        "Project: /p/ckc",
+        '4 notes from reviewing the page "Acme October" in the browser.',
+        "File: /a/acme/index.html",
+        "Project: /p/acme",
         "Made in another Pi session: /s/old.jsonl",
         "",
         '1. On a h2 "6. What this means", under "October"',
@@ -284,7 +284,7 @@ describe("command", () => {
     fetch(new URL("__review/notes", url), { method: "POST", headers: { origin: new URL(url).origin, "content-type": "application/json" }, body: JSON.stringify(body) });
 
   test("a folder opens in the browser; notes arrive as the user's message", async () => {
-    const folder = tempFolder({ "index.html": PAGE, "artifact.json": JSON.stringify({ title: "Cove", project: "/p", session: "/s/other.jsonl" }) });
+    const folder = tempFolder({ "index.html": PAGE, "artifact.json": JSON.stringify({ title: "Acme", project: "/p", session: "/s/other.jsonl" }) });
     const h = harness({ sessionFile: "/s/this.jsonl" });
     await h.run(folder);
     expect(h.opened).toHaveLength(1);
@@ -296,7 +296,7 @@ describe("command", () => {
     expect((await response.json()).queued).toBe(false);
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].options).toEqual({ deliverAs: "followUp" });
-    expect(h.sent[0].text).toContain('A note from reviewing the page "Cove" in the browser.\nFile: ' + join(folder, "index.html"));
+    expect(h.sent[0].text).toContain('A note from reviewing the page "Acme" in the browser.\nFile: ' + join(folder, "index.html"));
     expect(h.sent[0].text).toContain("Made in another Pi session: /s/other.jsonl");
     // While Pi works, the page is told the notes wait.
     h.setIdle(false);
@@ -343,9 +343,9 @@ describe("command", () => {
   test("an artifact id goes through `artifact show`; file:// URLs and files work", async () => {
     const folder = tempFolder({ "index.html": PAGE, "other.html": PAGE });
     const calls: string[][] = [];
-    const deps = { artifact: async (args: string[]) => (calls.push(args), JSON.stringify({ id: "2026-11-24-cove", path: folder, entry: "index.html", title: "Cove", session: "/s/a" })) };
-    expect(await resolvePage("cove", "/", deps)).toEqual({ folder, entry: "index.html", id: "2026-11-24-cove", title: "Cove", project: undefined, session: "/s/a" });
-    expect(calls).toEqual([["show", "cove"]]);
+    const deps = { artifact: async (args: string[]) => (calls.push(args), JSON.stringify({ id: "2026-11-24-acme", path: folder, entry: "index.html", title: "Acme", session: "/s/a" })) };
+    expect(await resolvePage("acme", "/", deps)).toEqual({ folder, entry: "index.html", id: "2026-11-24-acme", title: "Acme", project: undefined, session: "/s/a" });
+    expect(calls).toEqual([["show", "acme"]]);
     expect(await resolvePage(pathToFileURL(join(folder, "other.html")).href, "/", deps)).toMatchObject({ folder, entry: "other.html" });
     expect(await resolvePage("other.html", folder, deps)).toMatchObject({ folder, entry: "other.html" });
     await expect(resolvePage(join(folder, "nope.html"), "/", deps)).rejects.toThrow(/No such file/);
