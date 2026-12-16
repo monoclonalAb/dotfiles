@@ -59,6 +59,9 @@ const OPEN = "review-mode.open", SNAPSHOT = "review-mode.snapshot", FILE = "revi
 const TAB = "review-mode.tab", TOGGLE = "review-mode.toggle";
 const TOUR = "review-mode.tour", PART = "review-mode.part", ASK = "review-mode.ask-tour";
 const THREADS = "review-mode.threads", DRAFTS = "review-mode.drafts", SUBJECT = "review-mode.subject";
+// The snapshot's findings (review-nav's), and the marks on them, which this
+// mod keeps in the state file: { pr, marks: { <finding id>: "invalid" } }.
+const FINDINGS = "review-mode.findings", MARKS = "review-mode.marks";
 const SAVE_AFTER = 500; // ms without typing before a draft is saved
 // Posting, which review-nav runs: what to post, and how it went.
 const POST_ASK = "review-mode.post-ask", POSTED = "review-mode.posted";
@@ -247,15 +250,49 @@ export async function saveDraft(disk, home, link, snapshot, edit) {
   }
 }
 
+// Marks on findings are the pull request's, not a snapshot's: a finding's id
+// comes from its file, line text and title, so it outlives a push.
+export function marksIn(text, link) {
+  const state = text ? parseState(text) : null;
+  return state && samePr(state.pr, link) && state.marks && typeof state.marks === "object" ? state.marks : {};
+}
+
+export function withMark(text, link, id, mark) {
+  const state = text ? parseState(text) : { pr: link, snapshots: {} };
+  if (!state || typeof state !== "object") throw new Error("the review's state file is not readable JSON");
+  if (!samePr(state.pr, link)) throw new Error("the review's state file belongs to another pull request");
+  const marks = { ...marksIn(text, link) };
+  if (mark) marks[id] = mark;
+  else delete marks[id];
+  return JSON.stringify({ ...state, marks }, null, 1);
+}
+
+// Saves one mark as saveDraft saves a draft; resolves with the marks as saved.
+export async function saveMark(disk, home, link, id, mark) {
+  const file = statePath(home, link);
+  for (let attempt = 0; ; attempt++) {
+    const before = await disk.read(file);
+    const after = withMark(before, link, id, mark);
+    if (utf8Bytes(after) > MAX_STATE) throw new Error("the review's state file would pass 1 MiB; mark not saved");
+    try {
+      await disk.write(file, after, before);
+      return marksIn(after, link);
+    } catch (e) {
+      if (attempt >= 2) throw e;
+    }
+  }
+}
+
 const sideKeys = (row) => (row.kind === "add" ? [`RIGHT:${row.new}`] : row.kind === "del" ? [`LEFT:${row.old}`]
   : row.kind === "same" ? [`RIGHT:${row.new}`, `LEFT:${row.old}`] : []);
 
-// The diff's rows with this file's review threads and drafts after the line
-// each is on (its side and line, as GitHub counts them), a reply draft after
-// its thread, and the threads not on the snapshot's lines (or whose thread
-// is gone) first. Each row also gets the number of its hunk: a range of
-// lines stays in one.
-export function withMarkers(rows, path, threads, drafts) {
+// The diff's rows with this file's review threads, drafts and findings after
+// the line each is on (its side and line, as GitHub counts them), a reply
+// draft after its thread, and the threads not on the snapshot's lines (or
+// whose thread is gone) and findings stale or on lines the diff doesn't
+// show first. Each row also gets the
+// number of its hunk: a range of lines stays in one.
+export function withMarkers(rows, path, threads, drafts, findings = []) {
   const mine = (threads ?? []).filter((t) => t.path === path);
   const placed = new Map();
   const put = (key, markers) => placed.set(key, [...(placed.get(key) ?? []), ...markers]);
@@ -269,6 +306,11 @@ export function withMarkers(rows, path, threads, drafts) {
     if (d.path !== path || (d.thread && mine.some((t) => t.id === d.thread))) continue;
     if (d.thread) first.push({ kind: "draft", draft: d });
     else put(`${d.side}:${d.line}`, [{ kind: "draft", draft: d }]);
+  }
+  for (const f of findings ?? []) {
+    if (f.path !== path) continue;
+    if (f.status === "open" && f.in_diff !== false) put(`RIGHT:${f.line}`, [{ kind: "finding", finding: f }]);
+    else first.push({ kind: "finding", finding: f });
   }
   const out = [...first];
   let hunk = -1;
@@ -286,7 +328,7 @@ export function withMarkers(rows, path, threads, drafts) {
 // snapshot, path, side, line, start_line }) or a review thread ({ kind:
 // "thread", pr, snapshot, path, thread }). One draft per lines, one reply
 // draft per thread.
-export const subjectKey = (s) => (s ? JSON.stringify([s.pr, s.snapshot, s.kind, s.path, s.side, s.line, s.start_line ?? null, s.thread ?? null]) : null);
+export const subjectKey = (s) => (s ? JSON.stringify([s.pr, s.snapshot, s.kind, s.path, s.side, s.line, s.start_line ?? null, s.thread ?? null, s.finding ?? null]) : null);
 
 export function draftOf(subject, drafts) {
   if (!subject) return null;
@@ -397,6 +439,7 @@ export default class ReviewPage extends View {
       this.loadingDrafts = null;
       const drafts = draftsIn(text, link, snapshot);
       setShared(DRAFTS, { pr: link, snapshot, drafts });
+      setShared(MARKS, { pr: link, marks: marksIn(text, link) });
       const subject = shared(SUBJECT);
       if (this.text && subject?.pr === link && subject.snapshot === snapshot && this.bound?.key !== subjectKey(subject)) this.bind(subject, drafts);
       cx.notify();
@@ -436,8 +479,37 @@ export default class ReviewPage extends View {
     this.flush(cx);
     setShared(SUBJECT, subject);
     this.bind(subject, this.draftsNow(subject.pr, subject.snapshot) ?? []);
-    this.text.focus();
+    if (subject.kind !== "finding") this.text.focus();
     cx.notify();
+  }
+
+  // Marks a finding invalid, or takes the mark off.
+  toggleMark(link, id, cx) {
+    const kept = shared(MARKS)?.pr === link ? shared(MARKS).marks : {};
+    const mark = kept[id] === "invalid" ? null : "invalid";
+    const next = { ...kept };
+    if (mark) next[id] = mark;
+    else delete next[id];
+    setShared(MARKS, { pr: link, marks: next });
+    const before = this.saving ?? Promise.resolve();
+    let done;
+    const saving = new Promise((resolve) => { done = resolve; });
+    this.saving = saving;
+    cx.spawn(async (cx) => {
+      await before;
+      try {
+        const marks = await saveMark({ read: readTextFile, write: writeTextFile }, home(), link, id, mark);
+        // Unless another pull request's marks are showing by now.
+        if (this.saving === saving && shared(MARKS)?.pr === link) setShared(MARKS, { pr: link, marks });
+        this.saveError = null;
+      } catch (e) {
+        this.saveError = String(e?.message ?? e).split("\n")[0];
+        if (shared(MARKS)?.pr === link) setShared(MARKS, { pr: link, marks: kept });
+      }
+      done();
+      if (this.saving === saving) this.saving = null;
+      cx.notify();
+    });
   }
 
   bind(subject, drafts) {
@@ -740,15 +812,14 @@ export default class ReviewPage extends View {
     const said = shared(THREADS);
     const threads = said?.status === "ready" && said.pr === file.pr && said.snapshot === file.snapshot ? said.threads : [];
     const drafts = this.draftsNow(file.pr, file.snapshot);
-    const rows = withMarkers(numbered(diff.lines), file.path, threads, drafts);
+    const found = shared(FINDINGS);
+    const findings = found?.pr === file.pr && found.snapshot === file.snapshot ? found.findings ?? [] : [];
+    const marks = shared(MARKS)?.pr === file.pr ? shared(MARKS).marks : {};
+    const rows = withMarkers(numbered(diff.lines), file.path, threads, drafts, findings);
     const subject = shared(SUBJECT);
     const open = subject?.pr === file.pr && subject.snapshot === file.snapshot && subject.path === file.path ? subject : null;
     const count = rows.length + (diff.more || diff.loading || diff.error ? 1 : 0);
-    const keyOf = (i) => {
-      const row = rows[i];
-      if (!row) return `${diff.key}\nmore`;
-      return row.kind === "thread" ? `${diff.key}\nthread\n${row.thread.id}` : row.kind === "draft" ? `${diff.key}\ndraft\n${row.draft.id}` : `${diff.key}\n${i}`;
-    };
+    const keyOf = (i) => this.rowKey(file.snapshot, file.path, rows, i);
     // Rows can't hold click handlers (the app throws); the list's own
     // on_item_click gets the clicked row's key.
     const list = this.height > 0 && uniform_list("review-diff-lines", count, keyOf, (range) => {
@@ -758,11 +829,13 @@ export default class ReviewPage extends View {
         if (!row) {
           out.push(h_flex().id(`diff-more-${i}`).h(ROW).px(12).items_center().cursor_pointer()
             .child(div().text_size(12).text_color(diff.error ? t.blocked : t.accent).child(diff.error ?? (diff.loading ? "Loading…" : "Load 2000 more lines"))));
-        } else out.push(diffRow(t, row, `diff-${i}`, covers(open, row, file.path) || (open?.kind === "thread" && row.thread?.id === open.thread)));
+        } else out.push(diffRow(t, row, `diff-${i}`, covers(open, row, file.path) || (open?.kind === "thread" && row.thread?.id === open.thread)
+          || (open?.kind === "finding" && row.finding?.id === open.finding), marks));
       }
       return out;
     }).on_item_click((key, cx) => this.clicked(key, rows, file, cx)).h(Math.max(0, this.height));
-    const panel = open ? this.renderPanel(t, open, threads) : null;
+    const panel = open?.kind === "finding" ? this.renderFinding(t, open, findings.find((f) => f.id === open.finding), marks)
+      : open ? this.renderPanel(t, open, threads) : null;
     return v_flex().flex_1().min_h(0).child(header)
       .child(div().id("review-diff-box").flex_1().min_h(0).overflow_hidden().when(!panel, (el) => el.rounded_bl(8).rounded_br(8))
         // A Shift held as a line is pressed makes a range of the click.
@@ -775,6 +848,16 @@ export default class ReviewPage extends View {
       .when(!!panel, (el) => el.child(panel));
   }
 
+  // A diff row's key: what it is, then which, after the file's own key, so
+  // a file called "thread" is still just a file.
+  rowKey(snapshot, path, rows, i) {
+    const row = rows[i];
+    const key = `${snapshot}\n${path}`;
+    if (!row) return `${key}\nmore`;
+    return row.kind === "thread" ? `${key}\nthread\n${row.thread.id}` : row.kind === "draft" ? `${key}\ndraft\n${row.draft.id}`
+      : row.kind === "finding" ? `${key}\nfinding\n${row.finding.id}` : `${key}\nline\n${i}`;
+  }
+
   // A click in the diff: a line opens the panel on it (with Shift, from the
   // line already open, in the same hunk and side, to it); a thread or a
   // draft opens the panel on it.
@@ -785,6 +868,10 @@ export default class ReviewPage extends View {
     if (parts[parts.length - 2] === "thread") {
       const row = rows.find((r) => r.thread?.id === parts[parts.length - 1]);
       if (row) this.select({ ...base, kind: "thread", thread: row.thread.id }, cx);
+      return;
+    }
+    if (parts[parts.length - 2] === "finding") {
+      this.select({ ...base, kind: "finding", finding: parts[parts.length - 1] }, cx);
       return;
     }
     if (parts[parts.length - 2] === "draft") {
@@ -854,6 +941,49 @@ export default class ReviewPage extends View {
       .child(Textarea.new(this.text).w_full().px(8).py(6).rounded(7).border(1).border_color(t.input ?? t.border).bg(t.background)
         .text_size(12.5).text_color(t.foreground))
       .child(div().text_size(11).text_color(tone).child(status));
+  }
+
+  // Whether a finding's line takes a comment: GitHub takes them only on lines
+  // the diff shows.
+  commentable(f) {
+    return f?.status === "open" && f.in_diff !== false;
+  }
+
+  // A finding's panel: how bad, what and why, a fix, whether it still holds;
+  // Mark invalid, or a comment on its line.
+  renderFinding(t, subject, f, marks) {
+    const button = (id, label, act) => h_flex().id(id).h(22).px(8).rounded(6).items_center().flex_none().cursor_pointer().text_size(11.5)
+      .border(1).border_color(t.border).bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => act(cx)).child(label);
+    const tag = (text, tone) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(10.5).text_color(tone).child(text);
+    const invalid = !!f && marks?.[f.id] === "invalid";
+    const panel = v_flex().id("review-finding-panel").flex_none().px(12).pt(8).pb(10).gap(8).border_t(1).border_color(t.border).bg(t.chrome)
+      .rounded_bl(8).rounded_br(8);
+    if (!f) {
+      return panel.child(h_flex().gap(8).items_center()
+        .child(div().flex_1().text_size(12.5).text_color(t.dim).child("This finding isn't in this snapshot."))
+        .child(button("review-finding-close", "Close", (cx) => this.closePanel(cx))));
+    }
+    const tone = { red: t.blocked, orange: t.done, grey: t.dim }[f.severity] ?? t.dim;
+    return panel
+      .child(h_flex().gap(8).items_center()
+        .child(div().size(8).flex_none().rounded(4).bg(tone))
+        .child(div().flex_none().text_size(11.5).font_semibold().text_color(tone).child(FINDING_LABEL[f.severity] ?? "Minor"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(f.title))
+        .when(f.status === "stale", (el) => el.child(tag("Its line changed", t.dim)))
+        .when(invalid, (el) => el.child(tag("Invalid", t.dim)))
+        .when(this.commentable(f), (el) => el.child(button("review-finding-comment", "Comment on this line",
+          (cx) => this.select({ pr: subject.pr, snapshot: subject.snapshot, path: f.path, kind: "line", side: "RIGHT", line: f.line, start_line: null }, cx))))
+        .child(button("review-finding-mark", invalid ? "Not invalid" : "Mark invalid", (cx) => this.toggleMark(subject.pr, f.id, cx)))
+        .child(button("review-finding-close", "Close", (cx) => this.closePanel(cx))))
+      .when(!!f.explanation, (el) => el.child(div().text_size(12.5).text_color(t.foreground).child(f.explanation)))
+      .when(!!f.suggested_fix, (el) => el.child(v_flex().gap(3)
+        .child(div().text_size(11).font_semibold().text_color(t.muted).child("Suggested fix"))
+        .child(div().px(8).py(6).rounded(6).border(1).border_color(t.border).bg(t.background).font_family(mono()).text_size(12)
+          .text_color(t.foreground).child(f.suggested_fix))))
+      .child(div().text_size(11).text_color(this.saveError ? t.blocked : t.dim)
+        .child(this.saveError ?? (f.status === "stale" ? "Found on an earlier snapshot; its line changed since, so it may or may not still hold."
+          : "Found by the tour's agent. Marks are kept on this Mac.")));
   }
 
   // The review form: its verdict, a summary, what it will post, and on which
@@ -993,8 +1123,22 @@ export default class ReviewPage extends View {
 // One diff row of `numbered`'s (or a hunk's file, kind "file"), in the
 // terminal font: line numbers, the sign and the line, tinted when added or
 // removed.
-function diffRow(t, row, id, selected = false) {
+const FINDING_LABEL = { red: "Bug", orange: "Likely bug", grey: "Minor" };
+
+function diffRow(t, row, id, selected = false, marks = {}) {
   const code = (size) => div().font_family(mono()).text_size(size);
+  if (row.kind === "finding") {
+    // A finding, one line under the line it is on, in its severity's colour.
+    const f = row.finding;
+    const off = f.status === "stale" || marks?.[f.id] === "invalid";
+    const tone = off ? t.dim : { red: t.blocked, orange: t.done, grey: t.dim }[f.severity] ?? t.dim;
+    return h_flex().id(id).h(ROW).pl(98).pr(12).gap(6).items_center().cursor_pointer().bg(selected ? fade(t.accent, "1c") : fade(tone, "12"))
+      .child(div().w(3).h(12).flex_none().rounded(2).bg(tone))
+      .child(div().flex_none().text_size(11.5).font_semibold().text_color(tone).child(FINDING_LABEL[f.severity] ?? "Minor"))
+      .when(off, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(marks?.[f.id] === "invalid" ? "invalid" : "its line changed")))
+      .when(!off && f.in_diff === false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`line ${f.line}, outside the diff`)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(f.title));
+  }
   if (row.kind === "thread" || row.kind === "draft") {
     // A review thread or a draft, one line under the line it is on.
     const draft = row.kind === "draft";

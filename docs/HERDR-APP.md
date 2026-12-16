@@ -848,6 +848,21 @@ you stop typing (and when the panel closes or the layout switches), and shown
 under its line; emptying the box or **Delete draft** removes it. Drafts belong
 to the snapshot they were written on.
 
+The tour's agent also looks for bugs. Its **findings** sit one row under the
+line each is on in Files: **Bug** (red), **Likely bug** (orange) or **Minor**
+(grey), and the file list counts each file's open ones; one on a line the diff
+doesn't show sits at the top of its file. A click opens the
+finding in the panel: what goes wrong and when, a suggested fix, **Comment on
+this line** (a draft on it; not for one outside the diff, which GitHub
+wouldn't take) and **Mark invalid**. After a push, the new
+snapshot keeps the last one's findings it can still place: one whose line's
+words are still there stays open on that line, wherever it moved; one whose
+line changed, or whose file the pull request no longer changes or Files can't
+show, goes stale ("its line changed") and is never taken as fixed. Marks are the pull request's, so a finding marked invalid stays
+so after a push. Example: `total()` skips the first price; the tour finds it
+on line 9; you push a fix to `lastItem()` on line 4: `total`'s finding stays
+open on line 9, and `lastItem`'s shows as changed.
+
 **Posting** goes through [`bin/review-analyse submit`](../bin/review-analyse)
 (the review form: the drafts as one review, then your verdict and summary) or
 `post` (**Comment now**: one draft at once), with your GitHub login. Only
@@ -956,12 +971,16 @@ own storage, which is per mod and props.
   A file whose `pr` does not match its path is ignored.
 - **`snapshots`:** an object keyed by snapshot id. Each value holds what was
   recorded while reviewing that snapshot: `viewed` (paths), `drafts`, and
-  marks on findings, each added by its own step of the plan. A draft is
+  `findings` with `at` (when they were worked out, so the next snapshot carries
+  the latest), each added by its own step of the plan. A draft is
   `{ id, path, side, line, start_line, thread, body, updated }`: `side` is
   `RIGHT` for the new lines and `LEFT` for the removed ones, `start_line` is
   null unless it covers several lines, and `thread` is the review thread a
   reply answers; a reply keeps its thread's path, and its `side`, `line` and
   `start_line` are null.
+- **`marks`:** marks on findings, `{ <finding id>: "invalid" }`, for the
+  whole pull request: a finding's id comes from its file, its line's words and
+  its title, so it survives a push.
 - **Snapshot id:** `<head commit>:<merge-base commit>:<base branch>`, full
   hashes, as `bin/review-analyse snapshot` pins them. Branch names cannot
   contain `:`, so the id splits unambiguously, and a pull request moved to
@@ -970,7 +989,7 @@ own storage, which is per mod and props.
   know, and save with `writeTextFile(path, text, expected)` using the text you
   read as `expected`. If another view saved first, the write is refused: read
   again and re-apply only your change. `review-nav` writes `viewed` and
-  `review-page` writes `drafts` this way.
+  `findings`, and `review-page` writes `drafts` and `marks`, this way.
 - **Size:** under 1 MiB, the most `readTextFile` reads. A save that would make
   it larger is not written; the mod says so and keeps the change on screen.
 

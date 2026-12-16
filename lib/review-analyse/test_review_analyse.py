@@ -501,6 +501,120 @@ class ReviewAnalyse(unittest.TestCase):
         [run] = self.runs()
         self.assertIn("=== app.min.js ===\n" + "x" * 1500 + "NEW_VALUE\n=== end of app.min.js ===", run["prompt"])
 
+    def test_findings_sit_on_lines_of_the_head_with_their_words(self):
+        snap = self.snapshot_of_feature()
+        reply = json.loads(self.reply(["H1", "H2", "H3", "H4"]))
+        reply["findings"] = [
+            {"severity": "RED", "file": "a.txt", "line": 2, "title": "Shouting", "explanation": "Why so loud", "suggested_fix": "two"},
+            {"severity": "gray", "file": "b.txt", "line": 1, "title": "A letter"},
+            {"severity": "orange", "file": "nope.txt", "line": 1, "title": "Not in it"},
+            {"severity": "orange", "file": "a.txt", "line": 99, "title": "Past the end"},
+            {"severity": "purple", "file": "e.txt", "line": 10, "title": "Nine"},
+        ]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, snap)
+        self.assertEqual([(f["severity"], f["path"], f["side"], f["line"], f["text"], f["title"]) for f in tour["findings"]],
+                         [("red", "a.txt", "RIGHT", 2, "TWO", "Shouting"), ("grey", "b.txt", "RIGHT", 1, "x", "A letter"),
+                          ("grey", "e.txt", "RIGHT", 10, "line nine", "Nine")])
+        self.assertEqual(tour["findings_dropped"], 2)
+        self.assertEqual(len({f["id"] for f in tour["findings"]}), 3)
+
+    def test_after_a_push_an_untouched_finding_stays_open_and_a_changed_one_goes_stale(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        self.write("a.txt", "one\nTWO\nthree\nfour\n")
+        self.write("b.txt", "keep me\nchange me\n")
+        self.write("c.txt", "1\n2\n3\n4\nfive\n")
+        first = self.commit("first")
+        self.publish(first, base)
+        old, _ = self.answer("snapshot", LINK)
+        findings = [{"id": "Fa", "path": "a.txt", "line": 2, "text": "TWO", "title": "a"},
+                    {"id": "Fb", "path": "b.txt", "line": 2, "text": "change me", "title": "b"},
+                    {"id": "Fc", "path": "c.txt", "line": 5, "text": "five", "title": "c"}]
+        # The push: a line added above a.txt's, b.txt's line changed, c.txt removed.
+        self.write("a.txt", "zero\none\nTWO\nthree\nfour\n")
+        self.write("b.txt", "keep me\nchanged\n")
+        (self.work / "c.txt").unlink()
+        pushed = self.commit("pushed")
+        self.publish(pushed, base)
+        new, _ = self.answer("snapshot", LINK)
+        self.assertNotEqual(new["snapshot"], old["snapshot"])
+        carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(findings))
+        self.assertEqual([(f["id"], f["status"], f["line"]) for f in carried["findings"]],
+                         [("Fa", "open", 3), ("Fb", "stale", 2), ("Fc", "stale", 5)])
+        self.assertNotIn("fixed", json.dumps(carried))
+
+    def test_a_finding_off_the_diff_says_so_and_bad_ones_are_dropped(self):
+        snap = self.snapshot_of_feature()
+        reply = json.loads(self.reply(["H1", "H2", "H3", "H4"]))
+        # e.txt's hunk shows its last lines; line 1 is not in the diff.
+        reply["findings"] = [{"severity": "red", "file": "e.txt", "line": 1, "title": "Far away"},
+                             {"severity": "red", "file": "e.txt", "line": 10, "title": "Here"},
+                             {"severity": "red", "file": ["e.txt"], "line": 1, "title": "A list"},
+                             {"severity": "red", "file": "e.txt", "line": True, "title": "A yes"},
+                             None]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, snap)
+        self.assertEqual([(f["title"], f["line"], f["in_diff"]) for f in tour["findings"]], [("Far away", 1, False), ("Here", 10, True)])
+        self.assertEqual(tour["findings_dropped"], 3)
+
+    def test_lines_are_counted_as_git_counts_them_and_a_change_past_the_shown_words_is_a_change(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        long_bug = "x" * 1000 + "BUG"
+        long_kept = "y" * 1000 + "KEPT"
+        self.write("f.txt", f"a\u2028b\nTARGET\n{long_bug}\n{long_kept}\n")
+        first = self.commit("first")
+        self.publish(first, base)
+        old, _ = self.answer("snapshot", LINK)
+        reply = json.loads(self.reply(["H1"]))
+        reply["findings"] = [{"severity": "red", "file": "f.txt", "line": 2, "title": "Target"},
+                             {"severity": "red", "file": "f.txt", "line": 3, "title": "Long"},
+                             {"severity": "red", "file": "f.txt", "line": 4, "title": "Long, kept"}]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, old["snapshot"])
+        self.assertEqual([f["text"] for f in tour["findings"]], ["TARGET", "x" * 1000, "y" * 1000])
+        self.write("f.txt", "ab\nTARGET\n" + "x" * 1000 + "FIX\n" + long_kept + "\n")
+        pushed = self.commit("pushed")
+        self.publish(pushed, base)
+        new, _ = self.answer("snapshot", LINK)
+        carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(tour["findings"]))
+        self.assertEqual([(f["title"], f["status"], f["line"]) for f in carried["findings"]],
+                         [("Target", "open", 2), ("Long", "stale", 3), ("Long, kept", "open", 4)])
+        self.assertEqual([f["in_diff"] for f in carried["findings"] if f["status"] == "open"], [True, True])
+
+    def test_an_empty_file_has_no_line_one(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        self.write("empty.txt", "")
+        self.write("a.txt", "one\nTWO\nthree\n")
+        head = self.commit("an empty file")
+        self.publish(head, base)
+        snapshot, _ = self.answer("snapshot", LINK)
+        reply = json.loads(self.reply(["H1"]))
+        reply["findings"] = [{"severity": "red", "file": "empty.txt", "line": 1, "title": "Nothing here"}]
+        self.fake_pi(reply=json.dumps(reply))
+        tour, _ = self.answer("tour", LINK, snapshot["snapshot"])
+        self.assertEqual((tour["findings"], tour["findings_dropped"]), ([], 1))
+
+    def test_a_finding_whose_file_isnt_shown_any_more_goes_stale(self):
+        base = self.base_repo()
+        self.git("switch", "-q", "-c", "feature")
+        self.write("a.txt", "one\nTWO\nthree\n")
+        self.write("big.txt", "start\n")
+        first = self.commit("first")
+        self.publish(first, base)
+        findings = [{"id": "Fa", "path": "a.txt", "line": 2, "text": "TWO", "title": "a"},
+                    {"id": "Fb", "path": "big.txt", "line": 1, "text": "start", "title": "b"}]
+        # a.txt goes back to main's words; big.txt grows past what Files shows.
+        self.write("a.txt", "one\ntwo\nthree\n")
+        self.write("big.txt", "start\n" + "".join(f"{i}\n" for i in range(20001)))
+        pushed = self.commit("pushed")
+        self.publish(pushed, base)
+        new, _ = self.answer("snapshot", LINK)
+        carried, _ = self.answer("carry", LINK, new["snapshot"], "--findings", json.dumps(findings))
+        self.assertEqual([(f["id"], f["status"]) for f in carried["findings"]], [("Fa", "stale"), ("Fb", "stale")])
+
     def test_the_agent_has_no_tools_and_no_github_login(self):
         snap = self.snapshot_of_feature()
         self.fake_pi(reply=self.reply(["H1", "H2", "H3", "H4"]))
