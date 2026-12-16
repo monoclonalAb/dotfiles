@@ -31,11 +31,14 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
    (`git worktree add -b <branch> <path> <base>`). Then, in one go, start Pi
    on GPT-6.3 Astra with the task, label the worker's terminal and put its
    Space in the same environment as the repo's. Workers run Astra whatever
-   model this conversation runs, so their `-m other` reviewers are Claude:
+   model this conversation runs, so their `-m other` reviewers are Claude.
+   `--approve` trusts the worktree's project files (`.pi/`, `.agents/skills`)
+   for that Pi only, so a new worktree doesn't stop at Pi's "Trust project
+   folder?" prompt:
 
    ```sh
    : "${HC_TERMINAL_ID:?run this from the coordinator conversation}"
-   out=$(herdr-app do space.new --name "<short name>" --folder "<worktree>" --argv '["pi","--model","openai-codex/gpt-6.3-astra"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false) &&
+   out=$(herdr-app do space.new --name "<short name>" --folder "<worktree>" --argv '["pi","--approve","--model","openai-codex/gpt-6.3-astra"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false) &&
    hc label "$(printf '%s' "$out" | jq -er .terminal)" rho.coordinator="$HC_TERMINAL_ID" rho.status="$HOME/.local/share/rho/fanout/<slug>/<piece>.status.md" &&
    herdr-app do "spaces-env.assign:$(printf '%s' "$out" | jq -er .space)=<personal|work>" '{}'
    ```

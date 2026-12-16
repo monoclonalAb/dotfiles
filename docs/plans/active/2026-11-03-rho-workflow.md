@@ -251,6 +251,14 @@ without the interactive interface.
       conversation whose edit wrote it. Step 8's ledger line now ends with the
       conversation's file (`$PI_SESSION_FILE`) and asks for `owner/name` and
       the PR link.
+- [x] Workers skip the trust prompt (owner, 2026-12-17): a new worktree of a
+      repo with `.agents/skills` (`cove-intelligence`, `ckc-ai`) stopped at
+      Pi's "Trust project folder?" prompt, because worktrees under
+      `~/.herdr/worktrees/` sit outside the trusted `~/Desktop/projects/`
+      folders; the five `cove-intelligence-plan` workers each needed a click.
+      `fanout.md` now starts workers with `pi --approve`, which trusts for
+      that process only and saves nothing; the `pi` wrapper repeats it on a
+      reopen.
 - [ ] Step 2 onward. The review found `/rho` in 17 of 234 sessions, one active
       project whose guide names no way to prove a change, and merged PRs a day
       unchanged from the baseline.
