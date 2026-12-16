@@ -97,6 +97,34 @@ class DotfilesLinkTest(unittest.TestCase):
         self.assertIn("0 created, 0 repaired, 0 removed", again.stdout)
         self.assertEqual(self.snapshot(), before)
 
+    def test_repo_links_a_second_checkout_and_each_leaves_the_others_links_alone(self):
+        work = self.tmp / "work"
+        self.write("links", "skills/  ~/.config/app/skills/\nnotes/AGENTS.md  ~/projects/AGENTS.md\n", root=work)
+        self.write("skills/tier/SKILL.md", "---\nname: tier\n---\n", root=work)
+        self.write("notes/AGENTS.md", "# work\n", root=work)
+        (self.home / "projects").mkdir()
+        subprocess.run(["git", "-C", str(work), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(work), "add", "."], check=True)
+
+        self.assertEqual(self.run_link("apply").returncode, 0)
+        result = self.run_link("apply", "--repo", str(work))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 created", result.stdout)
+        link = self.home / ".config/app/skills/tier/SKILL.md"
+        self.assertEqual(os.readlink(link), str(work / "skills/tier/SKILL.md"))
+        self.assertEqual(os.readlink(self.home / "projects/AGENTS.md"), str(work / "notes/AGENTS.md"))
+        self.assertLinked(".config/app/config.toml", "app/config.toml")
+
+        # Neither run reports, repairs or removes the other repository's links.
+        for args in ((), ("--repo", str(work))):
+            check = self.run_link("check", *args)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertEqual(check.stderr, "")
+        self.assertIn("2 links in place", self.run_link("check", "--repo", str(work)).stdout)
+
+        missing = self.run_link("check", "--repo", str(self.tmp / "absent"))
+        self.assertEqual(missing.returncode, 2)
+
     def test_check_changes_nothing_and_reports_pending_work(self):
         result = self.run_link("check")
         self.assertEqual(result.returncode, 1)
