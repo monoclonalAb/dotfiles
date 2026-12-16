@@ -167,7 +167,7 @@ class ReviewTest(unittest.TestCase):
 
     def test_a_space_whose_terminal_moved_into_the_clone_counts(self):
         # A Space made in one folder whose shell now works in the clone, like
-        # genius-de02 made from raywhite-crm-migration.
+        # acme-de02 made from acme-crm-migration.
         other = self.clone("Desktop/projects/DE/crm", remote="https://github.com/owner/crm")
         main = self.clone("Desktop/projects/DE/app")
         self.state["spaces"] = [{"id": "sp1", "folder": str(other), "machine": None,
