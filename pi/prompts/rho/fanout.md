@@ -29,12 +29,13 @@ where each step depends on the last (a bug hunt), or work that turns on my taste
    section of `~/.pi/agent/AGENTS.md` says. Use the piece's branch if one
    exists, else a new one from the base
    (`git worktree add -b <branch> <path> <base>`). Then, in one go, start Pi
-   with the task, label the worker's terminal and put its Space in the same
-   environment as the repo's:
+   on GPT-6.3 Astra with the task, label the worker's terminal and put its
+   Space in the same environment as the repo's. Workers run Astra whatever
+   model this conversation runs, so their `-m other` reviewers are Claude:
 
    ```sh
    : "${HC_TERMINAL_ID:?run this from the coordinator conversation}"
-   out=$(herdr-app do space.new --name "<short name>" --folder "<worktree>" --argv '["pi"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false) &&
+   out=$(herdr-app do space.new --name "<short name>" --folder "<worktree>" --argv '["pi","--model","openai-codex/gpt-6.3-astra"]' --task "/rho <one line>. Read the full brief first: <brief>" --focus false) &&
    hc label "$(printf '%s' "$out" | jq -er .terminal)" rho.coordinator="$HC_TERMINAL_ID" rho.status="$HOME/.local/share/rho/fanout/<slug>/<piece>.status.md" &&
    herdr-app do "spaces-env.assign:$(printf '%s' "$out" | jq -er .space)=<personal|work>" '{}'
    ```

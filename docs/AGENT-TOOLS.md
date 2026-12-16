@@ -269,7 +269,8 @@ Fan-out ([`pi/prompts/rho/fanout.md`](../pi/prompts/rho/fanout.md)) is for
 work that splits into three or more pieces that can run at once, such as an
 approved multi-PR plan or a batch of PR audits. The conversation you started
 becomes the coordinator. It writes a brief per piece and starts each as a `/rho`
-conversation in its own Herdr Space (`herdr-app do space.new … --task`). Each
+conversation on GPT-6.3 Astra, whatever model the coordinator runs, in its own
+Herdr Space (`herdr-app do space.new … --task`). Each
 worker keeps a status file under `~/.local/share/rho/fanout/<run>/` (outside
 this repository) and rings the coordinator with `hc send` only when it needs
 you, is ready, merged or blocked. The coordinator relays what doesn't need you,
