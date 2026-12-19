@@ -19,7 +19,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar like the tab bar and three cards (the sidebar's on either side, a pane's in the middle), one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `spaces-menu` (the sidebar's menu and dialog for [several picked rows](#several-spaces-or-conversations-at-once)), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons, plus right-side attention labels while the sidebar is hidden), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `spaces-menu` (the sidebar's menu and dialog for [several picked rows](#several-spaces-or-conversations-at-once)), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -176,15 +176,23 @@ layout if a file breaks the window.
   swaps its Spaces a moment later. The shut drawer does this when it next
   slides out. A row already on screen stays put. Scroll the tree yourself and
   it stays where you put it until you go somewhere else.
-- **Tab bar:** only the tabs, from the left edge. New tab: `Cmd+T` or
-  `C-a C-c`. No window buttons (close, minimise, full screen): macOS always
+- **Tab bar:** the tabs from the left edge (new tab: `Cmd+T` or `C-a C-c`).
+  While the sidebar is hidden (not pinned in the right-hand panel), the right
+  side shows clickable labels for every conversation needing attention across
+  both environments and all computers, read from `spaces-tree.activity`:
+  `◆` Needs you (red) first, then `●` To review (peach), plus a `◐ N` count of
+  running conversations (Saved is left out). Clicking a label jumps to that
+  conversation; any overflow rolls into `+N`, and clicking `+N` or `◐ N` pins
+  the sidebar open (`C-a b`). Pinning the sidebar hides the labels so they do
+  not repeat it. No window buttons (close, minimise, full screen): macOS always
   keeps them, so the layout's `traffic_lights` puts them outside the window at
   `[-200, -200]`. Quit with `Cmd+Q`; AeroSpace places the window. To bring
   them back, set it to `[12, 6]` (for `zoom` 0.7; the buttons ignore zoom, so
   at another zoom set the second number to 21 × zoom − 7.5); the tabs then
   leave them room.
-- **Status bar, right:** `Personal | Work` (click: toggle) and the attention
-  counts, which leave Saved conversations out (click: next agent).
+- **Status bar:** zero height (`"px": 0` in `eric.json`), kept to host the
+  background mods (`spaces-env`, `next-agent`, `popups`, `pane-keys`,
+  `worktree-dialog`, `theme-keys`, `pi-resume`, `review-nav`).
 - **Split panes:** the selected pane stays bright. The other panes fade toward
   the theme background (`pane.veil` in the `eric` layout). Click any pane to
   select it. A dialog does not dim the selected pane, and zooming shows one
@@ -284,19 +292,21 @@ how many workers it has and a chevron.
 4. Click the chevron to see every worker, whatever its state; click it again
    to fold.
 
-Folded, a worker shows only when its state is `needs-you` or `blocked`, its
-conversation is blocked (◆), or you are in it. Finished and running workers
-stay out of the tree.
+Folded, a worker shows only when it needs you (◆) or you are in it. Finished
+and running workers stay out of the tree.
 
 A worker reports to its coordinator, and the coordinator tells you what
 matters, so a worker's finished turn is never ● To review: not in the band at
 the top, the status bar counts, `C-a u`, its dot or its pane header, and its
 "Pi finished" note and its sound are dropped. A worker whose status file says
-`needs-you` or `blocked` counts as ◆ Needs you everywhere instead, and its
-note and sound come through. So does a question in a worker's own window (◆):
-the app plays that sound itself. Running workers still show under Running in the band. The
-sidebar publishes the workers and their states (`spaces-tree.fanout`);
-`next-agent` and `toast-filter` read them.
+`needs-you` or `blocked` counts as ◆ Needs you everywhere instead while unread
+or still working on other parts, and clears once you have read its finished
+turn; its note and sound come through. So does a question in a worker's own
+window (◆): the app plays that sound itself. A turn that ended in an error also
+raises ◆ Needs you until you read it, while a live blocked dialog stays until
+answered. Running workers still show under Running in the band. The sidebar
+publishes the workers and their states (`spaces-tree.fanout`); `next-agent` and
+`toast-filter` read them.
 
 As it starts each worker, the coordinator puts two labels on the worker's
 terminal: `rho.coordinator=<its own terminal>` makes the link, and

@@ -458,6 +458,19 @@ export function activityGroups(items) {
   };
 }
 
+// Compact snapshot of the activity band for other mods (tab-bar): every
+// blocked and to-review conversation, plus the running count.
+export function activitySummary(act) {
+  const brief = ({ address, pane, dot, title, where, env, age, focused }) => ({
+    address, pane, dot, title, where, env, age, focused,
+  });
+  return {
+    blocked: (act?.blocked ?? []).map(brief),
+    review: (act?.review ?? []).map(brief),
+    running: act?.counts?.running ?? (act?.running ?? []).length,
+  };
+}
+
 // Fan-outs (pi/prompts/rho/fanout.md): a /rho coordinator conversation starts
 // worker conversations, each in its own Space. The coordinator labels each
 // worker's terminal with its own address (FANOUT_LABEL) and the worker's status
@@ -524,7 +537,9 @@ export function fanOut(rows, { agents = [], labels = {}, dots = {}, states = {},
   const tucked = {};
   const fans = {};
   const fanOf = (c) => (fans[c] ??= { workers: 0, shown: 0, spaced: 0 });
-  const asks = (a) => FANOUT_ATTENTION.includes(states[a.address] ?? labels[a.address]?.[FANOUT_STATE]) || dots[a.address] === "blocked";
+  const asks = (a) => (a.address in dots
+    ? dots[a.address] === "blocked"
+    : FANOUT_ATTENTION.includes(states[a.address] ?? labels[a.address]?.[FANOUT_STATE]));
   for (const a of agents) {
     const c = sameMachine(a.address, labels[a.address]?.[FANOUT_LABEL]);
     const home = c && c !== a.address ? spaceOf.get(c) : null;
@@ -679,6 +694,12 @@ export function liveCopy(tree, floating) {
 // more height (5 above and below, and its border), measured on 0.1.18.
 const FLOAT_INSET = 12;
 const FLOAT_FRAME = 13;
+// Those 5 px show the frame's own background, a lighter band against the
+// sidebar's, so the drawer reaches over them (a negative margin, which keeps
+// the frame's size), its corners rounded as the frame's inside: 12 px less
+// its 1 px border, measured on 0.1.21.
+const FLOAT_PAD = 5;
+const FLOAT_RADIUS = 11;
 
 // The edge that opens the drawer: the window's last 14 px (the work area's
 // padding and the pane's border, short of terminal text), where the pointer
@@ -2460,6 +2481,8 @@ export default class SpacesTree extends View {
     // ones' alerts still show.
     const act = this.activity(everywhere);
     this.hasActivity = act.blocked.length > 0 || act.review.length > 0 || act.saved.length > 0 || act.running.length > 0;
+    const summary = activitySummary(act);
+    if (!same(summary, shared("spaces-tree.activity"))) setShared("spaces-tree.activity", summary);
     // The drawer, shut: nothing, which hides the float. The order and ages
     // above are kept up all the same.
     const drawer = floating ? drawerSize(layout(), viewport(), settings()?.zoom) : null;
@@ -2506,7 +2529,8 @@ export default class SpacesTree extends View {
     // work area's height, and is opaque over the panes.
     const sidebar = v_flex().id("sidebar")
       .when(!drawer, (el) => el.size_full().bg(t.chrome))
-      .when(Boolean(drawer), (el) => el.flex_none().w(drawer.width).h(drawer.height).bg(opaque(t.chrome)))
+      .when(Boolean(drawer), (el) => el.flex_none().w(drawer.width).h(drawer.height + 2 * FLOAT_PAD).py(FLOAT_PAD)
+        .rounded(FLOAT_RADIUS).bg(opaque(t.chrome)))
       .min_h(0).text_size(13).font_family(SIDEBAR_FONT).font_medium()
       // A plain press here, or any left press outside, drops the picks (clickAway).
       .on_mouse_down("left", (e, cx) => { if (this.clickAway(e, false)) cx.notify(); })
@@ -2532,7 +2556,7 @@ export default class SpacesTree extends View {
     // The drawer slides by its width, its content held to the right edge so it
     // comes in from there. It stops its presses, so that pressing a row is not
     // taken as dragging the float away.
-    return h_flex().id("drawer").flex_none().h(drawer.height).w(this.drawerOut ? drawer.width : 0)
+    return h_flex().id("drawer").flex_none().h(drawer.height + 2 * FLOAT_PAD).my(-FLOAT_PAD).w(this.drawerOut ? drawer.width : 0)
       .justify_end().overflow_hidden().transition("width", SLIDE)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(sidebar);
