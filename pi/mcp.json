@@ -148,7 +148,6 @@
         "LogLevel=ERROR",
         "sudo -u opencode bun /opt/little-404-lads/agent/bin/errors-mcp.ts"
       ],
-      "enabled": false,
       "description": "Look up little-404-lads triage issues and watcher error catalogues on the agent VM, ask an issue's investigator evidence questions, and report fix releases."
     }
   }
