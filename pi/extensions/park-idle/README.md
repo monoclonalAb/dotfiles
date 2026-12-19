@@ -10,14 +10,21 @@ reopens the same conversation in about a second.
    and no agent run has started for two hours. The extension writes the
    session file to `PI_PARK_FILE` and quits Pi.
 3. The [`pi`](../../../bin/pi) wrapper, which started Pi as its child, fills
-   the pane with an animated graph: a wave travelling from the last message
-   (10:20) towards now (12:20) and fading to a flat line, above "Pi closed while
-   idle to free memory. Click or press a key to reopen this conversation." Each
-   conversation gets its own curve; colours follow `theme`. Node works out one
-   loop of frames and exits; zsh plays it at 12 frames a second, holding about
-   3 MB and half a percent of a core, against Pi's ~180 MB. It tells Herdr it is
-   an idle Pi, so the sidebar, Mission control and `next-agent` keep the
-   conversation.
+   the pane with where you left off, above "Pi closed while idle to free
+   memory. Click or press a key to reopen this conversation.":
+   - the conversation's name, or else the title the Herdr app's sidebar shows;
+   - its folder and git branch, and "last message 10:20 · closed 12:20";
+   - your last three messages, one row each (a single one wraps to three);
+   - Pi's last reply without markdown marks, its start and its end with "⋯"
+     between when it is too long for the pane.
+
+   It is still: Node draws it and exits, and zsh holds it (about 3 MB, against
+   Pi's ~180 MB), checking once a second for a resize. A conversation with no
+   messages yet, or a pane too small for the card, gets an animated graph
+   instead: a wave travelling from the last message towards now and fading to a
+   flat line, played at 12 frames a second. Colours follow `theme`. It tells
+   Herdr it is an idle Pi, so the sidebar, Mission control and `next-agent` keep
+   the conversation.
 4. 15:00: you click the pane. The focus, the click (also on a pane that already
    had focus), or any key reopens
    `pi --session <file>` with the run's trust and display flags. A note that
@@ -35,6 +42,10 @@ It does not park while something would be lost, and tries again two hours later:
   the latest.
 
 A key that arrives while the checks run (`Ctrl+D` to quit, say) cancels the park.
+
+`PI_IDLE_STYLE` in the environment Pi starts from picks another screen: `wave`
+for the graph always, or `card-wave` for the card with a thin moving wave above
+the note.
 
 A reboot while parked brings the pane back parked, with no shell prompt or
 typed command: while it waits, the wrapper tells herdr-core (OSC 7577) to run
@@ -60,6 +71,6 @@ bun test ./pi/extensions/park-idle/*.test.ts
 
 Unit tests cover the timer, each check that blocks parking, and which runs
 park. [`lib/pi/test_pi.py`](../../../lib/pi/test_pi.py) covers the wrapper's
-side, and `node --test lib/pi/idle-screen.test.mjs` the graph
+side, and `node --test lib/pi/idle-screen.test.mjs` the card and the graph
 ([`lib/pi/idle-screen.mjs`](../../../lib/pi/idle-screen.mjs)). The in-app check
 is in [`docs/HERDR-APP.md`](../../../docs/HERDR-APP.md#idle-conversations).

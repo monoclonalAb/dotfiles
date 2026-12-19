@@ -1,11 +1,12 @@
 #!/bin/zsh -f
-# Plays the parked Pi's animation, which bin/pi starts in the background once the
-# terminal is on the alternate screen in raw mode, and stops on a key or click.
+# Plays the parked Pi's screen (still, or the graph's animation), which bin/pi
+# starts in the background once the terminal is on the alternate screen in raw
+# mode, and stops on a key or click.
 #
 #   zsh -f idle-screen.zsh <idle-screen.mjs> <session file> [closed at, epoch seconds]
 #
-# 1. idle-screen.mjs works out one loop of frames for the terminal's size (about
-#    50 KB) and exits; this keeps them.
+# 1. idle-screen.mjs works out the frames for the terminal's size (one for the
+#    still card; a loop of about 50 KB for the graph) and exits; this keeps them.
 # 2. It writes the first frame whole, then each frame's changes at the rate
 #    idle-screen.mjs gave (12 a second), looping, with zsh's own timer: no program
 #    starts per frame, and zsh holds a few MB where a running Node would hold ~60.

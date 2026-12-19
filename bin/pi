@@ -6,7 +6,7 @@
 # Parking: in a terminal, Pi runs as a child so it can quit while idle and come
 # back. The park-idle extension writes the session file to PI_PARK_FILE and quits
 # Pi; this script then waits in the terminal, still reported to Herdr as an idle
-# Pi, showing an animated graph and a note (lib/pi/idle-screen.zsh) on the
+# Pi, showing where you left off and a note (lib/pi/idle-screen.zsh) on the
 # alternate screen. It reopens that session on focus, a click or a key, or at
 # once when PI_PARK_FILE.now exists too (/restart, after a Pi update). Runs whose
 # options a reopen could not repeat are exec'd as before and never park.
@@ -264,7 +264,7 @@ only_mouse_or_focus() {
 }
 
 # The screen while parked: the note, then lib/pi/idle-screen.zsh in the
-# background, which clears it and plays an animated graph above it (frames from
+# background, which clears it and draws where you left off above it (frames from
 # idle-screen.mjs) until stopped, following resizes itself. Without zsh, Node or
 # the scripts the note stays.
 idle_screen=$(dirname "$0")/../lib/pi/idle-screen
