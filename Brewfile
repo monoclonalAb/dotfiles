@@ -10,6 +10,7 @@ tap "nikitabobko/tap" # aerospace
 tap "can1357/tap"     # omp
 tap "infisical/get-cli"
 tap "anomalyco/tap"   # opencode
+tap "thaw-app/tap"    # thaw@2
 
 ###############################################################################
 # Required — the configs break without these                                  #
@@ -122,6 +123,7 @@ brew "infisical/get-cli/infisical"
 brew "anomalyco/tap/opencode"
 cask "ngrok"
 cask "orbstack"                # Docker runtime; needed for container-use and Docker MCP servers
+cask "thaw-app/tap/thaw@2"     # Thaw menu bar manager (docs/SETUP.md); the plain `thaw` cask needs macOS 27
 
 
 cask "skim"                    # vimtex's viewer (vimtex_view_method = "skim")

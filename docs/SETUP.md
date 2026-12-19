@@ -216,6 +216,14 @@ its filter in the tracked config.
 **AeroSpace.** Launch it once and grant Accessibility in System Settings → Privacy
 & Security. It already starts at login.
 
+**Thaw.** The Brewfile installs Thaw 2 (`thaw@2`), the menu bar manager that
+keeps icons clear of the notch. Open it once and grant the permissions it asks
+for. Its layout and settings are app state, not dotfiles, so set them in Thaw's
+Settings: turn on the Thaw Bar for the built-in display, turn on the
+always-hidden section, and turn off double-click for the always-hidden section
+(Option-click still opens it). Move icons between sections in Settings › Menu
+Bar Layout; Thaw cannot move an icon into a closed hidden section by itself.
+
 ## 9. Verify
 
 ```sh
