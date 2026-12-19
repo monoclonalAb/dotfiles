@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  abortable, createQuotaReader, MAX_CACHE_AGE_MS, parseClaude, parseCodex, POLL_MS, QuotaError, retryAfterMs,
+  abortable, createQuotaReader, MAX_CACHE_AGE_MS, OFFLINE_RETRY_MS, parseClaude, parseCodex, POLL_MS, QuotaError, retryAfterMs,
   type Fetch, type Registry,
 } from "./quota.ts";
 
@@ -128,7 +128,8 @@ describe("quota transport and credential boundary", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(QuotaError);
       expect((error as Error).message).not.toMatch(/secret|email|token/);
-      expect((error as QuotaError).code).toBe(status === 429 ? "rate-limit" : status < 500 ? "login" : "network");
+      // A server error is unavailable; only a request with no response at all is offline.
+      expect((error as QuotaError).code).toBe(status === 429 ? "rate-limit" : status < 500 ? "login" : "response");
       if (status === 429) expect((error as QuotaError).retryAfterMs).toBe(900_000);
     }
   });
@@ -327,7 +328,7 @@ describe("shared Claude cache", () => {
       c.now += 900_001;
       c.response = async () => new Response("secret body", { status, headers: { "retry-after": "1200" } });
       const expected = { fetchedAt, cached: true, stale: true, weekly: { usedPercent: 14 },
-        warning: status === 429 ? "rate-limit" : "network", retryAt: c.now + (status === 429 ? 1_200_000 : 900_000) };
+        warning: status === 429 ? "rate-limit" : "response", retryAt: c.now + (status === 429 ? 1_200_000 : 900_000) };
       expect(await c.reader()("anthropic", signal())).toMatchObject(expected);
       expect(await c.reader()("anthropic", signal())).toMatchObject(expected);
       expect(c.calls).toBe(2);
@@ -335,6 +336,38 @@ describe("shared Claude cache", () => {
       c.response = async () => Response.json({ seven_day: { utilization: 15 } });
       expect(await c.reader()("anthropic", signal())).toMatchObject({ fetchedAt: c.now, cached: false, stale: false });
       expect(await c.reader()("anthropic", signal())).not.toHaveProperty("warning");
+    });
+  });
+
+  test("no response (just after waking) keeps the same-login reading and allows a retry after a minute", async () => {
+    await withSharedCache(async (c) => {
+      await c.reader()("anthropic", signal());
+      const fetchedAt = c.now;
+      c.now += 900_001;
+      c.response = async () => { throw new TypeError("fetch failed"); };
+      const expected = { fetchedAt, cached: true, stale: true, weekly: { usedPercent: 14 },
+        warning: "network", retryAt: c.now + OFFLINE_RETRY_MS };
+      expect(await c.reader()("anthropic", signal())).toMatchObject(expected);
+      expect(await c.reader()("anthropic", signal())).toMatchObject(expected);
+      expect(c.calls).toBe(2);
+      c.now += OFFLINE_RETRY_MS;
+      c.response = async () => Response.json({ seven_day: { utilization: 15 } });
+      expect(await c.reader()("anthropic", signal())).toMatchObject({ weekly: { usedPercent: 15 }, cached: false, stale: false });
+      expect(c.calls).toBe(3);
+    });
+  });
+
+  test("a new login with no response is offline for a minute, not the full shared throttle", async () => {
+    await withSharedCache(async (c) => {
+      c.response = async () => { throw new TypeError("fetch failed"); };
+      await expect(c.reader()("anthropic", signal())).rejects.toMatchObject({ code: "network", retryAfterMs: OFFLINE_RETRY_MS });
+      // Another session shares the failure without its own request.
+      await expect(c.reader()("anthropic", signal())).rejects.toMatchObject({ code: "network", retryAfterMs: OFFLINE_RETRY_MS });
+      expect(c.calls).toBe(1);
+      c.now += OFFLINE_RETRY_MS;
+      c.response = async () => Response.json({ seven_day: { utilization: 15 } });
+      expect((await c.reader()("anthropic", signal()))?.weekly?.usedPercent).toBe(15);
+      expect(c.calls).toBe(2);
     });
   });
 

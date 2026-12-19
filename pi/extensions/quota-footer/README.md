@@ -14,7 +14,10 @@ omitted, `n/a` means neither was reported, and Spark/model-specific buckets are
 ignored. A trailing `*` marks a **stale** reading (15+ minutes old, a failed refresh,
 or an elapsed reset window). Other states: `…` loading, `wait Nm` backoff, `/login`,
 `OAuth needed`, `unsupported route`, `timeout`, `rate limited`, `unavailable`,
-`offline`. Waiting on the usage endpoint does not mean the subscription is exhausted.
+`offline`. `offline` means the request got no response at all (for example Wi-Fi still
+reconnecting after the lid opens); `unavailable` means the provider answered with an
+error or an unreadable reply. Waiting on the usage endpoint does not mean the
+subscription is exhausted.
 
 ## Behaviour
 
@@ -22,6 +25,9 @@ or an elapsed reset window). Other states: `…` loading, `wait Nm` backoff, `/l
   refreshes every five minutes per process. Claude readings are shared across Pi
   sessions on the same login and fetched by one process at a time, at most every
   15 minutes; `Retry-After` is honoured (5–60 minutes). Readings expire after an hour.
+- An `offline` read is retried after a minute, by every session and for both
+  providers, rather than at the next poll or after Claude's 15-minute wait: the
+  request never reached the provider.
 - `/usage` checks every saved account with resets, cache age and backoff. It is UI
   output only and never enters the conversation.
 - The footer follows account switches immediately in this session and within five

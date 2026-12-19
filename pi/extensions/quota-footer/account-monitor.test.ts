@@ -3,7 +3,7 @@ import { createAccountMonitor, type AccountSource, type QuotaAccount } from "./m
 import { statusText } from "./monitor.ts";
 import { registerQuotaFooter, STATUS_KEY } from "./index.ts";
 import { ACCOUNTS_CHANGED_EVENT } from "../quota-router/accounts.ts";
-import { QuotaError } from "./quota.ts";
+import { OFFLINE_RETRY_MS, QuotaError } from "./quota.ts";
 
 const sleep = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(fn: () => boolean) {
@@ -41,6 +41,7 @@ function fixture(read?: AccountSource["read"], accountCheckMs = 100_000) {
     set accounts(next: QuotaAccount[]) { accounts = next; },
     get accounts() { return accounts; },
     tick() { clock += 300_001; },
+    advance(ms: number) { clock += ms; },
     switchToWork(notify = true) {
       accounts = accounts.map((account) => account.provider === "openai-codex" ? { ...account, active: account.label === "work" } : account);
       if (notify) monitor.changed();
@@ -108,6 +109,27 @@ test("metadata polling notices another session's switch without querying parked 
   f.tick();
   await until(() => f.calls.length === 5);
   expect(f.calls).not.toContain("anthropic/other");
+});
+
+test("an offline read retries after a minute; an unavailable one waits for the next poll", async () => {
+  let failure: QuotaError | undefined = new QuotaError("network");
+  const f = fixture(async (account) => {
+    if (account.provider === "anthropic" && failure) throw failure;
+    return { weekly: { usedPercent: 12 } };
+  }, 10);
+  const reads = (id: string) => f.calls.filter((call) => call === id).length;
+  f.monitor.start();
+  await until(() => f.publications.at(-1) === "12% | offline");
+  await sleep(30);
+  expect(reads("anthropic/main")).toBe(1);
+  failure = new QuotaError("response");
+  f.advance(OFFLINE_RETRY_MS);
+  await until(() => f.publications.at(-1) === "12% | unavailable");
+  expect(reads("anthropic/main")).toBe(2);
+  f.advance(OFFLINE_RETRY_MS);
+  await sleep(30);
+  expect(reads("anthropic/main")).toBe(2);
+  expect(reads("openai-codex/main")).toBe(1);
 });
 
 test("add/remove update the list and removed in-flight requests are cancelled", async () => {

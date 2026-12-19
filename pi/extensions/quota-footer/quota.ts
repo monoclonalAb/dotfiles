@@ -16,6 +16,11 @@ export const POLL_MS = 5 * 60_000;
 export const TIMEOUT_MS = 15_000;
 export const SHARED_ANTHROPIC_THROTTLE_MS = 15 * 60_000;
 export const MAX_CACHE_AGE_MS = 60 * 60_000;
+/**
+ * A request that got no response at all (e.g. Wi-Fi still reconnecting after the lid
+ * opens) never reached the provider, so retry after a minute, not the full throttle.
+ */
+export const OFFLINE_RETRY_MS = 60_000;
 const THROTTLE_LOCK_MS = 30_000;
 /** A polled login's folder changes at least hourly; a token refresh moves polling to a new folder. */
 const STALE_SCOPE_MS = 24 * 60 * 60_000;
@@ -333,7 +338,7 @@ async function readNextAllowed(path: string, now: number): Promise<number> {
   return Number.isSafeInteger(value) && value > now && value <= now + MAX_CACHE_AGE_MS ? value : 0;
 }
 
-type RequestLease = { release(cooldownMs?: number, shared?: SharedUsage): Promise<number> };
+type RequestLease = { release(cooldownMs?: number, shared?: SharedUsage, intervalMs?: number): Promise<number> };
 type LeaseResult = RequestLease | { retryAt: number; busy?: boolean };
 
 /** Keep legacy lock/next names so not-yet-reloaded Pi processes still share the cadence. */
@@ -387,10 +392,10 @@ async function claimAnthropicLease(directory: string, now: () => number, minInte
     let released = false;
     let nextAllowed = 0;
     return {
-      release: async (cooldownMs = 0, shared) => {
+      release: async (cooldownMs = 0, shared, intervalMs = minIntervalMs) => {
         if (released) return nextAllowed;
         released = true;
-        nextAllowed = now() + Math.max(minIntervalMs, cooldownMs);
+        nextAllowed = now() + Math.max(intervalMs, cooldownMs);
         try {
           if (await ownsLock()) {
             // Publish the result before opening the lease to other readers.
@@ -513,7 +518,14 @@ export function createQuotaReader(
         }
       }
       signal.throwIfAborted();
-      const response = await abortable(fetchImpl(endpoint.usage, { method: "GET", headers, signal, redirect: "error" }), signal);
+      let response: Response;
+      try {
+        response = await abortable(fetchImpl(endpoint.usage, { method: "GET", headers, signal, redirect: "error" }), signal);
+      } catch {
+        signal.throwIfAborted();
+        // No response at all: the only failure reported as offline.
+        throw new QuotaError("network");
+      }
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
         if (response.status === 401 || response.status === 403) throw new QuotaError("login");
@@ -521,7 +533,8 @@ export function createQuotaReader(
           cooldownMs = retryAfterMs(response.headers.get("retry-after"), now());
           throw new QuotaError("rate-limit", cooldownMs);
         }
-        throw new QuotaError("network");
+        // The provider answered (e.g. 500/529): unavailable, not offline, and keeps the full throttle.
+        throw new QuotaError("response");
       }
       const value = await jsonBody(response, signal);
       signal.throwIfAborted();
@@ -538,7 +551,8 @@ export function createQuotaReader(
           version: 1, scope, failure: safe.code,
           ...(safe.code !== "login" && shared?.snapshot ? { snapshot: shared.snapshot } : {}),
         };
-        const retryAt = await lease.release(cooldownMs, failed);
+        const retryAt = await lease.release(cooldownMs, failed,
+          safe.code === "network" ? OFFLINE_RETRY_MS : undefined);
         const cached = cachedReading(failed, now(), interval, retryAt);
         if (cached) return cached;
         throw new QuotaError(safe.code, retryAt - now());

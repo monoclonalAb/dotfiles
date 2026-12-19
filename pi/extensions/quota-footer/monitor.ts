@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-  abortable, LABELS, POLL_MS, PROVIDERS, QuotaError, SHARED_ANTHROPIC_THROTTLE_MS, TIMEOUT_MS, unexpiredReading,
+  abortable, LABELS, OFFLINE_RETRY_MS, POLL_MS, PROVIDERS, QuotaError, SHARED_ANTHROPIC_THROTTLE_MS, TIMEOUT_MS, unexpiredReading,
   type ErrorCode, type Provider, type Quota, type QuotaReading, type ReadQuota,
 } from "./quota.ts";
 
@@ -27,6 +27,9 @@ type AccountEntry = {
 };
 const accountKey = (account: QuotaAccount) => `${account.provider}@${account.label ?? ""}`;
 const loading = (): States => ({ "openai-codex": { status: "loading" }, anthropic: { status: "loading" } });
+/** The last read got no response at all (shown as offline, or a stale reading with that warning). */
+const offline = (state: QuotaState) =>
+  state.status === "error" ? state.code === "network" : state.status === "ready" && state.warning === "network";
 
 /** One single-flight/backoff state per account; only active accounts poll quota endpoints. */
 export function createAccountMonitor(options: Omit<MonitorOptions, "read"> & {
@@ -99,7 +102,10 @@ export function createAccountMonitor(options: Omit<MonitorOptions, "read"> & {
     const selected = accounts.filter((account) => all || account.active);
     await Promise.all(selected.map(async (account) => {
       const entry = entries.get(accountKey(account))!;
-      if (!all && entry.checkedAt !== undefined && now() - entry.checkedAt < (options.intervalMs ?? POLL_MS)) return;
+      const interval = options.intervalMs ?? POLL_MS;
+      // Retry soon after an offline read (e.g. just after waking) instead of a whole poll later.
+      const due = offline(entry.monitor.snapshot()[account.provider]) ? Math.min(OFFLINE_RETRY_MS, interval) : interval;
+      if (!all && entry.checkedAt !== undefined && now() - entry.checkedAt < due) return;
       entry.checkedAt = now();
       await entry.monitor.refresh();
     }));
