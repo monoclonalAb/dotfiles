@@ -36,6 +36,12 @@ It does not park while something would be lost, and tries again two hours later:
 
 A key that arrives while the checks run (`Ctrl+D` to quit, say) cancels the park.
 
+A reboot while parked brings the pane back parked, with no shell prompt or
+typed command: while it waits, the wrapper tells herdr-core (OSC 7577) to run
+`pi --parked … --session <file>` if the terminal is lost, and withdraws that
+when you wake it, since Pi then reports its own
+([After a reboot](../../../docs/HERDR-APP.md#after-a-reboot)).
+
 Lost on a park, as on `/reload`: `/fast` turned on inside the session (`--fast`
 on the command line is kept) and an open `/btw` overlay (its thread is saved).
 Kept: the conversation, model, thinking level, name and `/skill` choices.

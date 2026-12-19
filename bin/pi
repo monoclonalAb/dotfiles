@@ -12,8 +12,9 @@
 # options a reopen could not repeat are exec'd as before and never park.
 set -eu
 
-# `pi --parked … --session <file>` starts already parked: pi-resume types it into
-# a terminal that a reboot brought back while its conversation was parked.
+# `pi --parked … --session <file>` starts already parked: herdr-core runs it in a
+# terminal that a reboot brings back while its conversation was parked (see
+# report_parked below), or the app's pi-resume mod types it as a fallback.
 start_parked=false
 if [ "${1-}" = --parked ]; then
     start_parked=true
@@ -24,6 +25,7 @@ fi
 # "--". Anything after "--" is message text and passes through untouched.
 seen_separator=false
 tui_mode_set=false
+no_skills_set=false
 for argument do
     if [ "$seen_separator" = false ]; then
         case "$argument" in
@@ -36,6 +38,9 @@ for argument do
                 ;;
             --tui-mode|--tui-mode=*)
                 tui_mode_set=true
+                ;;
+            --no-skills|-ns)
+                no_skills_set=true
                 ;;
         esac
     fi
@@ -50,7 +55,9 @@ esac
 
 # Insert session defaults where they remain options: before a literal "--"
 # separator when one is present, otherwise after all arguments. An explicit
-# --tui-mode always wins.
+# --tui-mode always wins, and --no-skills is not added twice: Pi repeats its
+# flags in the command that brings it back after a reboot, which would otherwise
+# gain one more each time.
 if [ "$apply_session_defaults" = true ]; then
     if [ "$seen_separator" = true ]; then
         remaining=$#
@@ -59,7 +66,9 @@ if [ "$apply_session_defaults" = true ]; then
             argument=$1
             shift
             if [ "$placed" = false ] && [ "$argument" = '--' ]; then
-                set -- "$@" --no-skills
+                if [ "$no_skills_set" = false ]; then
+                    set -- "$@" --no-skills
+                fi
                 if [ "$tui_mode_set" = false ]; then
                     set -- "$@" --tui-mode fullscreen
                 fi
@@ -71,7 +80,9 @@ if [ "$apply_session_defaults" = true ]; then
             remaining=$((remaining - 1))
         done
     else
-        set -- "$@" --no-skills
+        if [ "$no_skills_set" = false ]; then
+            set -- "$@" --no-skills
+        fi
         if [ "$tui_mode_set" = false ]; then
             set -- "$@" --tui-mode fullscreen
         fi
@@ -102,6 +113,62 @@ fi
 
 quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# Program resume (OSC 7577,
+# https://www.superlogical.com/rex/docs/build/program-resume): herdr-core gives
+# each terminal a token, and a program that reports a command with it is started
+# again with that command when a reboot brings the terminal back, with no prompt
+# and nothing typed. Pi reports its own while it runs and clears it when it quits,
+# parking included. So while parked this script reports
+# `pi --parked <flags> --session <file>` for itself, and clears that before Pi
+# starts again. Example:
+#
+#   1. 12:20: Pi parks in t7. This script reports its command, owned by its pid.
+#   2. 18:00: the Mac restarts. herdr-core brings t7 back running that command:
+#      the parked screen, with no shell prompt or typed command first.
+#   3. 18:05: you click t7. This script clears its command and starts Pi, which
+#      reports its own.
+#
+# Outside herdr-core there is no token and nothing is sent. Pi takes the token out
+# of its own environment; the idle screen is started without it.
+resume_token=${OSC7577_TOKEN-}
+base64_of() {
+    printf '%s' "$1" | base64 | tr -d '\n'
+}
+sha256_of_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64
+}
+send_resume() {
+    body="pid=$$:time=$(date +%s):$1"
+    # Over the 2048 bytes every terminal accepts (78 are the frame and the mac):
+    # clear instead, so an older command is not resumed in its place.
+    [ "${#body}" -le 1970 ] || body="pid=$$:time=$(date +%s):clear=1"
+    mac=$(printf '%s:%s' "$body" "$resume_token" | sha256_of_stdin)
+    printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+}
+# The replayed flags without --no-skills, which this script adds on every run.
+report_parked() {
+    [ -n "$resume_token" ] || return 0
+    eval "set -- $replay"
+    argv="$(base64_of pi),$(base64_of --parked)"
+    is_value=false
+    for argument do
+        if [ "$is_value" = true ]; then
+            is_value=false
+        else
+            case "$argument" in
+                --no-skills|-ns) continue ;;
+                -e|--extension|--tui-mode|--session-dir) is_value=true ;;
+            esac
+        fi
+        argv="$argv,$(base64_of "$argument")"
+    done
+    argv="$argv,$(base64_of --session),$(base64_of "$session")"
+    send_resume "argv=$argv:cwd=$(base64_of "$PWD")"
+}
+clear_resume() {
+    if [ -n "$resume_token" ]; then send_resume clear=1; fi
 }
 
 # What a reopen repeats: trust, extension and display options. The session
@@ -204,7 +271,7 @@ idle_screen=$(dirname "$0")/../lib/pi/idle-screen
 start_idle_screen() {
     printf '\033[H\033[2J\033[2;3H%s' 'Pi closed while idle to free memory. Click or press a key to reopen this conversation.'
     if [ -x /bin/zsh ] && command -v node >/dev/null 2>&1 && [ -f "$idle_screen.zsh" ]; then
-        /bin/zsh -f "$idle_screen.zsh" "$idle_screen.mjs" "$session" "$parked_at" </dev/null 2>/dev/null &
+        OSC7577_TOKEN= /bin/zsh -f "$idle_screen.zsh" "$idle_screen.mjs" "$session" "$parked_at" </dev/null 2>/dev/null &
         animator=$!
         trap 'kill -USR1 "$animator" 2>/dev/null || :' WINCH
     fi
@@ -317,7 +384,11 @@ while :; do
     fi
     session=$(cat "$PI_PARK_FILE")
     notes=
-    [ -e "$PI_PARK_FILE.now" ] || wait_for_return
+    if ! [ -e "$PI_PARK_FILE.now" ]; then
+        report_parked
+        wait_for_return
+        clear_resume
+    fi
     eval "set -- $replay"
     set -- "$@" --session "$session"
     [ -z "$notes" ] || eval "set -- \"\$@\" -- $notes"

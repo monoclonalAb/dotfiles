@@ -9,9 +9,11 @@
 //   pi.session=/Users/me/.pi/agent/sessions/.../2026-11-04T...jsonl
 //   pi.shell=45726
 //
-// The app's pi-resume mod (herdr-app/mods/pi-resume) types
-// `pi --session <file>` into a terminal whose labels are still there but whose
-// shell pid changed, i.e. one that was recovered. Quitting Pi clears both labels,
+// herdr-core usually brings the conversation back itself, from the command Pi
+// (or the `pi` wrapper while parked) reports with OSC 7577. As a fallback, the
+// app's pi-resume mod (herdr-app/mods/pi-resume) types `pi --session <file>`
+// into a terminal whose labels are still there but whose shell pid changed, i.e.
+// one that was recovered, when a plain shell is still waiting there. Quitting Pi clears both labels,
 // so a conversation you ended is never reopened. Parking is not quitting: when
 // park-idle has left the session in the wrapper's PI_PARK_FILE, the labels stay
 // and pi.parked=1 is added, so pi-resume brings it back parked. Under the `pi`

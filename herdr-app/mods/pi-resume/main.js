@@ -1,6 +1,13 @@
 // Pi resume: reopen Pi conversations that a reboot or logout ended, as terminal
 // Herdr's `session.resume_agents_on_restore` did. Lives in the status bar (0 px).
 //
+// Usually herdr-core does it first: Pi, and the `pi` wrapper while parked, report
+// the command that brings them back (OSC 7577), and herdr-core runs it in the
+// recovered terminal with no prompt and nothing typed. This mod is the fallback
+// for a terminal that comes back as a plain shell (no command was reported, or
+// herdr-core did not use it). It waits a few seconds, looks at what is in front
+// (`hc get`), and stays quiet when Pi is already back.
+//
 // The herdr-app-resume Pi extension labels each Pi terminal pi.session=<file>
 // and pi.shell=<its shell's pid>, and clears them when Pi quits. A lost terminal
 // comes back with the same address and labels but a new shell. Example:
@@ -71,6 +78,32 @@ export function plan(list, decided = new Set()) {
   return out;
 }
 
+// How long herdr-core gets to start a recovered terminal's reported command.
+export const SETTLE_MS = 3000;
+const SHELLS = new Set(["zsh", "bash", "sh", "dash", "fish", "ksh", "tcsh", "nu"]);
+
+// What is in front of a recovered terminal (`hc get <t> --json`): "pi" when
+// herdr-core started it again from a reported command (its `zsh -lic … __resume …`,
+// then the pi wrapper, which reports an idle Pi), "shell" for a shell waiting
+// for a command, else "other".
+export function inFront(info) {
+  const fg = info?.foreground;
+  const argv = Array.isArray(fg?.argv) ? fg.argv.map(String) : [];
+  if (info?.status?.app === "pi" || argv.some((a) => a.includes("__resume"))
+    || argv.slice(0, 2).some((a) => a === "pi" || a.endsWith("/pi"))) return "pi";
+  const name = String(fg?.name ?? "").replace(/^-/, "").split("/").pop();
+  return SHELLS.has(name) && !info?.status ? "shell" : "other";
+}
+
+// The plan's act, settled by what is in front now: "back" (herdr-core brought it
+// back: type nothing), "resume" (type the command) or "skip". Without `hc get`
+// the plan stands.
+export function decide(planned, info) {
+  if (!info) return planned;
+  const front = inFront(info);
+  return front === "pi" ? "back" : front === "shell" ? "resume" : "skip";
+}
+
 // --- The mod ---------------------------------------------------------------
 
 const machineOf = (address) => (address.includes("/") ? address.split("/")[0] : null);
@@ -89,8 +122,14 @@ export default class PiResume extends View {
     this.busy = true;
     for (const t of todo) this.decided.add(`${t.address}:${t.pid}`);
     cx.spawn(async () => {
+      await cx.sleep(SETTLE_MS);
       for (const t of todo) {
-        let act = t.act;
+        let info;
+        try {
+          const got = await hc(["get", t.address, "--json"]);
+          if (got.code === 0) info = JSON.parse(got.stdout);
+        } catch { /* decide from the plan */ }
+        let act = decide(t.act, info);
         if (act === "resume") {
           try {
             const found = await exec("test", ["-f", t.file], { on: machineOf(t.address) });
@@ -102,8 +141,10 @@ export default class PiResume extends View {
           if (sent.code !== 0) act = "skip";
           // A parked one shows its note in the pane; dozens of toasts would hide the rest.
           else if (!t.parked) notify({ title: "Resumed Pi", body: `${t.address}: ${name(t.file)}`, level: "info", timeout: 4000 });
+        } else if (act === "back" && !t.parked) {
+          notify({ title: "Resumed Pi", body: `${t.address}: ${name(t.file)}`, level: "info", timeout: 4000 });
         }
-        if (act !== "resume") {
+        if (act === "skip" || act === "gone") {
           // An error, so the eric layout's toast-filter still shows it.
           notify({
             title: act === "gone" ? "Pi conversation not found" : "Pi conversation not resumed",

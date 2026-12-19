@@ -37,7 +37,9 @@ Display-only extensions (no approval needed, but keep them that way):
 - `herdr-app-resume/` labels its Herdr app terminal with the session file and
   shell pid (`pi.session`, `pi.shell`), the flags the `pi` wrapper repeats
   (`pi.args`) and, once `park-idle` parks, `pi.parked=1`, so the app's
-  `pi-resume` mod can reopen the conversation after a reboot, parked if it was.
+  `pi-resume` mod can reopen the conversation after a reboot, parked if it was,
+  when herdr-core has not already (Pi, and the `pi` wrapper while parked, report
+  their own resume command with OSC 7577).
   A quit clears them all. Labels only; nothing reaches the model.
 - `herdr-task-summary/` publishes a Herdr pane title (in the Herdr app, `hc`
   labels on its terminal: `task_summary`, `task_summary_pending`,

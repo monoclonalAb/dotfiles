@@ -936,27 +936,32 @@ twice; delete them only when no post is under way.
 ## After a reboot
 
 herdr-core keeps terminals running while the window is closed or updated. A
-reboot or logout ends their programs; each terminal then comes back as a fresh
-shell in its last folder, in the same pane. Pi conversations reopen by
-themselves, as terminal Herdr's `resume_agents_on_restore` did:
+reboot or logout ends their programs, and each terminal comes back in the same
+pane. Pi conversations come back by themselves, with no shell prompt and nothing
+typed first:
 
-1. 09:00: `t7` runs Pi. The `herdr-app-resume` extension labels it with its
-   session file and its shell's pid (`hc get t7 | jq .labels`).
-2. 18:00: the Mac restarts. `t7` comes back as a new shell with a new pid.
-3. 18:01: the app's `pi-resume` mod sees the labels and the changed pid, and types
-   `pi --session '<file>'` into `t7`, with the flags the run had that a reopen
-   repeats, such as `--approve` (the `pi.args` label).
+1. 09:00: `t7` runs Pi. Pi tells herdr-core the command that brings it back,
+   `pi --session <id> --no-skills` plus flags such as `--approve` (a resume
+   report, OSC 7577, signed with a token herdr-core gave the terminal).
+2. 12:20: Pi [parks](#idle-conversations). Pi's command is dropped as it quits,
+   so the `pi` wrapper reports its own: `pi --parked … --session <file>`.
+3. 18:00: the Mac restarts. herdr-core runs the last command reported in `t7`
+   (`zsh -lic … __resume …`). A running Pi comes back as Pi; a parked one comes
+   back showing the parked screen, and Pi starts only when you focus it, so a
+   restart does not reopen every parked conversation at once.
 
-A conversation that was [parked](#idle-conversations) when the Mac stopped
-(`pi.parked=1`) comes back parked: the mod types `pi --parked … --session
-'<file>'`, the pane shows the parked note, and Pi starts only when you focus it.
-So a restart does not reopen every parked conversation at once, and shows no
-"Resumed Pi" note for them.
-
-Quitting Pi clears the labels, so a conversation you ended stays ended. If
-something other than a shell is in front of the recovered terminal, or the
-session file is gone, nothing is typed and an error note gives the command. Other
+Quitting Pi drops its command, so a conversation you ended stays ended. Other
 agents (OMP) come back as shells.
+
+The app's `pi-resume` mod is the fallback, for a terminal that comes back as a
+plain shell (no command was reported, as for a conversation parked by a wrapper
+older than this). The `herdr-app-resume` extension labels each Pi terminal with
+its session file, its shell's pid, the flags a reopen repeats (`pi.args`) and,
+while parked, `pi.parked=1` (`hc get t7 | jq .labels`). Three seconds after a
+terminal comes back with a new shell pid, the mod looks at what is in front: Pi
+or herdr-core's resume means nothing to do; a shell waiting for a command gets
+`pi [--parked] … --session '<file>'` typed in. If something else is in front, or
+the session file is gone, nothing is typed and an error note gives the command.
 
 ## Idle conversations
 
@@ -981,8 +986,8 @@ back when you return to it:
 It never quits with a draft in the editor or an open dialog, while the agent
 works, while a `!` command or a Ctrl+G editor runs, while an `/artifact-review`
 page is open, while an `hc` sub-terminal is live, or after `/tree` moved to an
-earlier point. It keeps the `herdr-app-resume` labels and adds `pi.parked`, so
-after a reboot it comes back still parked ([above](#after-a-reboot)). Quitting Pi yourself still ends
+earlier point. While parked, the wrapper reports `pi --parked …` to herdr-core,
+so after a reboot it comes back still parked ([above](#after-a-reboot)). Quitting Pi yourself still ends
 the conversation. Only Pi started after this was installed parks: older
 sessions keep running until you restart them.
 

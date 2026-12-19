@@ -1,7 +1,10 @@
 """Tests for bin/pi parking: a fake `pi` on PATH in a pseudo-terminal. No model is called."""
 
+import base64
+import hashlib
 import json
 import os
+import re
 import pty
 import select
 import fcntl
@@ -40,6 +43,7 @@ with open(log, "a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "pid": os.getpid(), "ppid": os.getppid(),
                         "park_file": os.environ.get("PI_PARK_FILE"), "park_pid": os.environ.get("PI_PARK_PID"),
                         "park_args": os.environ.get("PI_PARK_ARGS"), "park_now": os.environ.get("PI_PARK_NOW"),
+                        "token": os.environ.get("OSC7577_TOKEN"),
                         "stdin": got.hex()}) + "\\n")
 if step.startswith(("park", "restart")) and "PI_PARK_FILE" in os.environ:
     if step == "restart":
@@ -53,6 +57,22 @@ IDLE = b"\x1b]7501;state=idle:app=pi\x1b\\"
 NOTE = b"Pi closed while idle"
 FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
 CLICK, RELEASE = b"\x1b[<0;12;7M", b"\x1b[<0;12;7m"
+TOKEN = "test-token-7577"
+
+
+def resume_reports(output, token=TOKEN):
+    """The OSC 7577 reports in `output`, decoded, after checking each one's mac as herdr-core does."""
+    reports = []
+    for body, mac in re.findall(rb"\x1b\]7577;(.*?):mac=([0-9a-f]{64})\x1b\\", bytes(output)):
+        body = body.decode()
+        assert hashlib.sha256(f"{body}:{token}".encode()).hexdigest() == mac.decode(), body
+        pairs = dict(pair.split("=", 1) for pair in body.split(":"))
+        if "argv" in pairs:
+            pairs["argv"] = [base64.b64decode(e).decode() for e in pairs["argv"].split(",")]
+        if "cwd" in pairs:
+            pairs["cwd"] = base64.b64decode(pairs["cwd"]).decode()
+        reports.append(pairs)
+    return reports
 
 
 class Terminal:
@@ -389,7 +409,7 @@ class PiParkingTest(unittest.TestCase):
         self.assertEqual(list((Path(self.env["XDG_STATE_HOME"]) / "pi-park").iterdir()), [])
 
     def test_a_parked_start_waits_before_running_pi(self):
-        # What pi-resume types into a terminal that a reboot brought back while it was parked.
+        # What herdr-core runs (or pi-resume types) in a terminal a reboot brought back while it was parked.
         t = self.start("--parked", "-a", "--session", self.session, FAKE_PI_PLAN="quit")
         self.parked(t)
         self.assertIn(IDLE, t.output)
@@ -411,6 +431,44 @@ class PiParkingTest(unittest.TestCase):
         proc.communicate(timeout=10)
         [run] = self.runs()
         self.assertEqual((run["pid"], run["args"][:2]), (proc.pid, ["--session", self.session]))
+
+    def test_while_parked_it_tells_herdr_core_how_to_bring_it_back_after_a_reboot(self):
+        t = self.start("-a", "--session-dir", "-ns", "--model", "m", "--", "hello", OSC7577_TOKEN=TOKEN)
+        self.parked(t)
+        [report] = resume_reports(t.output)
+        self.assertEqual(report["pid"], str(t.proc.pid), "owned by the wrapper, which stays while Pi is closed")
+        self.assertLess(abs(int(report["time"]) - time.time()), 30)
+        self.assertEqual(report["argv"], ["pi", "--parked", "-a", "--session-dir", "-ns", "--tui-mode", "fullscreen",
+                                          "--session", self.session],
+                         "the replayed flags without the --no-skills the wrapper adds; a value that looks like it stays")
+        self.assertEqual(report["cwd"], os.getcwd())
+        self.assertEqual(self.runs()[0]["token"], TOKEN, "Pi gets the token too, to report while it runs")
+        t.type(b"x")
+        self.assertTrue(t.wait_for(lambda: len(self.runs()) == 2))
+        self.assertTrue(t.wait_for(lambda: len(resume_reports(t.output)) == 2))
+        self.assertEqual(resume_reports(t.output)[1], {"pid": str(t.proc.pid), "time": resume_reports(t.output)[1]["time"],
+                                                       "clear": "1"}, "cleared before Pi reports its own")
+        self.assertEqual(t.proc.wait(10), 0)
+
+    def test_a_parked_start_reports_at_once_and_without_a_token_nothing_is_reported(self):
+        t = self.start("--parked", "-a", "--session", self.session, FAKE_PI_PLAN="quit", OSC7577_TOKEN=TOKEN)
+        self.parked(t)
+        [report] = resume_reports(t.output)
+        self.assertEqual(report["argv"], ["pi", "--parked", "-a", "--tui-mode", "fullscreen", "--session", self.session],
+                         "the same command again: a second reboot works too")
+        t = self.start()
+        self.parked(t)
+        self.assertNotIn(b"\x1b]7577;", t.output)
+
+    def test_no_skills_is_added_once(self):
+        # Pi repeats its flags in the command a reboot runs; one more --no-skills each time would pile up.
+        for args in (["--no-skills", "-a"], ["-ns", "--", "hi"]):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                t = self.start(*args, FAKE_PI_PLAN="quit")
+                self.assertEqual(t.proc.wait(10), 0)
+                [run] = self.runs()
+                self.assertEqual(sum(a in ("--no-skills", "-ns") for a in run["args"]), 1, run["args"])
 
     def test_runs_that_cannot_be_replayed_still_exec(self):
         for args, env in ((["-p", "hi"], {}), (["--no-tools"], {}), (["--no-session"], {}), (["--tools", "read"], {}),
