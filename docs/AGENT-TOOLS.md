@@ -78,7 +78,7 @@ context.
 
 | Extension | Adds |
 | --- | --- |
-| `selective-skills.ts` | `/skill` enables skills per session (the [`pi`](../bin/pi) wrapper passes `--no-skills`), from the standard skill folders and the folders in the `skills` setting of [`pi/settings.json`](../pi/settings.json); the [`pr`](../pi/skills/pr/SKILL.md) and [`socratic-tutor`](../pi/skills/socratic-tutor/SKILL.md) skills are on in every session (`ALWAYS_ON_SKILLS`; `/skill list` shows them as `always`); `everyday-ai-frontend-styleguide` starts on in sessions under `~/Desktop/projects/DE` and is not offered elsewhere |
+| `selective-skills.ts` | `/skill` enables skills per session (the [`pi`](../bin/pi) wrapper passes `--no-skills`), from the standard skill folders and the folders in the `skills` setting of [`pi/settings.json`](../pi/settings.json); the [`pr`](../pi/skills/pr/SKILL.md) and [`socratic-tutor`](../pi/skills/socratic-tutor/SKILL.md) skills are on in every session (`ALWAYS_ON_SKILLS`; `/skill list` shows them as `always`); `everyday-ai-frontend-styleguide` and `review-tier` start on in sessions under `~/Desktop/projects/DE` (worktrees of its repositories too) and are not offered elsewhere |
 | `session-controls.ts` | `/drop` erases this session and starts a new one (Pi's `/new` keeps it) |
 | `copy-session.ts` | `/copy-session`, or `/copy` through `modal-vim-navigation`, copies this session's file path (to paste into another session), without `/session`'s slow statistics |
 | [`modal-vim-navigation`](../pi/extensions/modal-vim-navigation/README.md) | Vim editing of the prompt (the cursor's shape shows the mode; yanks and puts use the system clipboard), with the same keys scrolling the fullscreen transcript; clipboard images as `[img #N]` (Ctrl+V / Cmd+V); Ctrl+C copies the draft it clears; `/copy` runs `/copy-session` instead of copying the last reply |
@@ -172,6 +172,12 @@ has the same commands. Use only placeholders both harnesses expand (`$ARGUMENTS`
   against the diff (with a fresh reader from `pi-agent` above about 300 changed
   lines), and attaches screenshots only when asked. It is on in every Pi session, so "open a draft PR" or "update the
   PR" in plain words follows the same rules; OMP loads it from the same folder.
+  In work sessions (and so in `/rho` there) it also suggests a review tier,
+  T0 to T2, labels the PR with it and ends by asking you to agree or override;
+  an override edits the tier rules. Those rules are the team's `review-tier`
+  skill, which lives in the private work repository (see
+  [Skills](#skills-subagents-extensions-and-plugins)); without it the step is
+  skipped.
 - `/ship [notes]`: commit this task's changes and push straight to the current
   branch, even the default branch, with no PR. For changes small enough to skip
   review.
@@ -592,6 +598,12 @@ trace lookup.
   project `<cwd>/.omp/skills/`, and project `<cwd>/.github/skills/`. Roots are
   non-recursive, one level below `skills/`, and need `name` and `description`
   frontmatter.
+- **Private work set-up:** material that names customers or internal
+  process lives in a separate private repository, `~/dotfiles-work`, never
+  here. It holds work-only skills (`review-tier`), the DE workspace guide
+  (`~/Desktop/projects/DE/AGENTS.md` and `agents/`) and Herdr worktree
+  pointers, deployed with `dotfiles-link --repo ~/dotfiles-work`. Its own
+  README lists what is there.
 - **Skill scope:** keep only cross-repository skills in `pi/skills/`:
   `agent-handoff`, `pr`, `repo-recon`, `socratic-tutor` and `visual-verify`.
   [`socratic-tutor`](../pi/skills/socratic-tutor/SKILL.md) is Jane Street's

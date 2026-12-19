@@ -83,8 +83,9 @@ not redoing work. Quality comes from evidence, not confidence.
    don't merge.
 7. **Ship**, unless the task was a question: follow
    `~/.pi/agent/prompts/pr.md` (small commits, push, PR with a short
-   description). Then wait for CI and fix failures your change caused. Merge
-   only when I say so or the merge rule below allows it.
+   description and, in work repositories, a review tier). Then wait for
+   CI and fix failures your change caused. Merge only when I say so or the
+   merge rule below allows it.
 8. **Report** in plain words: the goal, what changed, the evidence, the PR link,
    and anything waiting on me, each as one question with the options and your
    pick. If code changed, add one tab-separated line to

@@ -206,6 +206,10 @@ of the same name. [`pi/skills/`](../pi/skills/) holds the skills both harnesses
 use; OMP reads them through `skills.customDirectories`. Repository-specific
 skills live in the repository they apply to, or for DE work in the team's
 `shared-agent-skills` repository, which Pi's `skills` setting adds to `/skill`.
+Your own work set-up that names customers or internal process (work-only
+skills, the DE workspace guide) lives in the private `~/dotfiles-work`
+repository, deployed by `dotfiles-link --repo ~/dotfiles-work`; this public
+repository may name its paths but never quotes it.
 [`omp/`](../omp/) contains only
 OMP-specific defaults, tooling catalogues and agents.
 [`pi/extensions/`](../pi/extensions/) contains globally
@@ -270,7 +274,11 @@ not valid for this boundary.
 - New cross-application command: `bin/`, with minimal-`PATH` handling
   if reachable outside a shell.
 - New skill: `pi/skills/` only if useful in any repository; otherwise in the
-  repository it applies to (DE work: the team's `shared-agent-skills`).
+  repository it applies to (DE work: the team's `shared-agent-skills`, or
+  `~/dotfiles-work` for your own work-only skills, scoped to the DE folder in
+  `selective-skills.ts`).
+- Anything naming customers, their systems or internal process:
+  `~/dotfiles-work`, never this public repository.
 - New OMP-only capability: `omp/`.
 - New Pi extension: `pi/extensions/`, after applying that directory's
   context-neutrality policy.
