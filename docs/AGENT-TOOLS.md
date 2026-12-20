@@ -26,8 +26,12 @@ run `/reload` in open sessions after editing it.
 [`pi/models.json`](../pi/models.json) adds DeepSeek V4.1 Flash (Base tier) through
 LithosAI's OpenAI-compatible API. It is not in the `Ctrl+P` cycle; choose it with
 `/model`, where [`pi/settings.json`](../pi/settings.json) pins it to max reasoning.
-A new session starts on Opus 5.5 (`defaultModel`, also first in `enabledModels`).
-The API key comes from the macOS keychain item `lithosai`; keep its value out of
+DeepSeek V4.1 Flash on DeepSeek's own API (`deepseek/deepseek-flash`, built into
+Pi) is in `enabledModels` at high reasoning. It is the startup default for now
+while in China (`defaultProvider` `deepseek`, `defaultModel` `deepseek-flash`);
+to make Opus 5.5 the startup default again, set `defaultProvider` back to
+`anthropic` and `defaultModel` to `claude-opus-5-5`. The API key comes from the
+macOS keychain item `lithosai`; keep its value out of
 this repository. To pick another model for one session:
 
 ```sh
@@ -43,8 +47,8 @@ updating the entry, see the
 [pricing](https://www.lithosai.com/pricing).
 
 The same config adds [DeepSeek V4.1 Flash 1017 Uncensored (Dealign) on Chutes](https://chutes.ai/app/chute/chutes-dealignai-deepseek-v4-1-flash-1017-uncensored-tee)
-to the `Ctrl+P` model cycle in place of GPT-6 Luna. Opus remains the startup
-default. Create an inference key in [Chutes API Keys](https://chutes.ai/app/settings/api-keys)
+to the `Ctrl+P` model cycle in place of GPT-6 Luna. Opus stays in the
+`Ctrl+P` cycle. Create an inference key in [Chutes API Keys](https://chutes.ai/app/settings/api-keys)
 and run `security add-generic-password -U -a pi -s chutes -w` in a terminal.
 Paste the key at the hidden password prompt, not on the command line. Pi leaves
 reasoning effort at the provider default.
