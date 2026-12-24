@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getWorkflowModel, type ParsedModelSpec } from "../workflow-models/registry.ts";
 
 export const HERDR_SUMMARY_TOKEN = "task_summary";
 export const HERDR_SUMMARY_ERROR_TOKEN = "task_summary_error";
@@ -146,11 +147,30 @@ export function failureNote(reason: string, now = new Date()): string {
     : characters.slice(0, MAX_FAILURE_LENGTH - 1).join("") + "…";
 }
 
+const SUMMARY_MODEL_SLOTS = ["naming.session_title", "naming.session_title_fallback"] as const;
+
+function resolveSummarySlot(slotId: (typeof SUMMARY_MODEL_SLOTS)[number]): ParsedModelSpec {
+  const resolved = getWorkflowModel(slotId);
+  if (!resolved) {
+    throw new Error(`herdr-task-summary: missing workflow model slot '${slotId}' in workflow-models.json`);
+  }
+  return resolved;
+}
+
 /**
- * Writes titles whatever model the conversation uses: quick, cheap,
- * and still working while that model's provider is down or its login expired.
+ * Preferred title models from workflow-models.json, read live so changes in
+ * /workflow-models apply on the next title without restarting Pi.
  */
-export const SUMMARY_MODEL = { provider: "openai-codex", id: "gpt-6-luna" } as const;
+export function summaryModelOrder(): ParsedModelSpec[] {
+  return SUMMARY_MODEL_SLOTS.map((slotId) => getWorkflowModel(slotId)).filter(
+    (model): model is ParsedModelSpec => model !== undefined,
+  );
+}
+
+/** Initial primary title model from workflow-models.json (kept for tests). */
+export const SUMMARY_MODEL = resolveSummarySlot("naming.session_title");
+/** Initial fallback title model from workflow-models.json (kept for tests). */
+export const SUMMARY_FALLBACK_MODEL = resolveSummarySlot("naming.session_title_fallback");
 /** The most one model gets before the next one tries. */
 export const SUMMARY_ATTEMPT_MS = 15_000;
 
@@ -158,12 +178,31 @@ type SummaryContext = Pick<ExtensionContext, "model" | "modelRegistry">;
 type SummaryModel = NonNullable<ExtensionContext["model"]>;
 type SideRequest = Parameters<ExtensionContext["modelRegistry"]["complete"]>[1];
 
-/** SUMMARY_MODEL when Pi has it with a login, then the conversation's model. */
-export function summaryModels(ctx: SummaryContext): SummaryModel[] {
-  const quick = ctx.modelRegistry.find(SUMMARY_MODEL.provider, SUMMARY_MODEL.id);
-  const models = [quick && ctx.modelRegistry.hasConfiguredAuth(quick) ? quick : undefined, ctx.model];
+export const summaryModelKey = (model: Pick<SummaryModel, "provider" | "id">) => `${model.provider}/${model.id}`;
+
+/**
+ * Preferred title models with a login, in order, then the conversation's model.
+ * `unavailable` skips preferred models that failed in this Pi process; the
+ * conversation's own model is always kept as the last resort.
+ */
+export function summaryModels(ctx: SummaryContext, unavailable: ReadonlySet<string> = new Set()): SummaryModel[] {
+  const preferred = summaryModelOrder().map(({ provider, id }) => {
+    const model = ctx.modelRegistry.find(provider, id);
+    return model && ctx.modelRegistry.hasConfiguredAuth(model) && !unavailable.has(summaryModelKey(model))
+      ? model : undefined;
+  });
+  const models = [...preferred, ctx.model];
   return models.filter((model, index): model is SummaryModel => !!model
     && models.findIndex((other) => other?.provider === model.provider && other?.id === model.id) === index);
+}
+
+/**
+ * Cache key for the naming input. Independent of which preferred model a
+ * failure temporarily skipped, so the same task is never requested twice.
+ */
+export function summaryCacheKey(requests: readonly string[], ctx: SummaryContext): string {
+  const first = summaryModels(ctx)[0];
+  return JSON.stringify([first?.provider, first?.id, requests]);
 }
 
 const whenAborted = (signal: AbortSignal) => new Promise<undefined>((resolve) => {
@@ -176,6 +215,9 @@ const whenAborted = (signal: AbortSignal) => new Promise<undefined>((resolve) =>
  * turns a reply into a result. When none does, `onRejected` gets each model's
  * reason and the result is undefined. Example: luna's login has expired, so its
  * request fails at once and the conversation's own model writes the title.
+ * `unavailable`, when given, remembers network, auth, timeout and provider
+ * failures so later titles in the same Pi process skip that preferred model;
+ * rejected model output is not remembered.
  */
 export async function completeSideRequest<T>(
   ctx: SummaryContext,
@@ -184,8 +226,9 @@ export async function completeSideRequest<T>(
   accept: (text: string) => { value: T } | { problem: string },
   onRejected: (reason: string) => void,
   attemptMs = SUMMARY_ATTEMPT_MS,
+  unavailable?: Set<string>,
 ): Promise<T | undefined> {
-  const models = summaryModels(ctx);
+  const models = summaryModels(ctx, unavailable);
   const reasons: string[] = [];
   for (const model of models) {
     if (signal.aborted) return undefined;
@@ -202,10 +245,13 @@ export async function completeSideRequest<T>(
         sessionId: randomUUID(),
       }), whenAborted(attempt)]);
       if (signal.aborted) return undefined;
-      if (!response || attempt.aborted) reason = `no reply within ${attemptMs / 1000}s`;
-      else if (response.stopReason !== "stop") {
+      if (!response || attempt.aborted) {
+        reason = `no reply within ${attemptMs / 1000}s`;
+        unavailable?.add(summaryModelKey(model));
+      } else if (response.stopReason !== "stop") {
         const detail = (response as { errorMessage?: unknown }).errorMessage;
         reason = `model stopped with "${response.stopReason}"${typeof detail === "string" && detail ? `: ${detail}` : ""}`;
+        if (response.stopReason === "error") unavailable?.add(summaryModelKey(model));
       } else if (response.content.some((block) => block.type === "toolCall")) reason = "reply was a tool call";
       else {
         const text = response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
@@ -216,6 +262,7 @@ export async function completeSideRequest<T>(
     } catch (error) {
       if (signal.aborted) return undefined;
       reason = `request failed: ${error instanceof Error ? error.message : String(error)}`;
+      unavailable?.add(summaryModelKey(model));
     }
     reasons.push(models.length > 1 ? `${model.id}: ${reason}` : reason);
   }
@@ -229,6 +276,7 @@ export async function generateTaskSummary(
   signal: AbortSignal,
   /** Called with every model's reason when none yields a title. */
   onRejected: (reason: string) => void = () => {},
+  unavailable?: Set<string>,
 ): Promise<string | undefined> {
   if (!requests.length || signal.aborted) return undefined;
   return completeSideRequest(ctx, {
@@ -246,7 +294,7 @@ export async function generateTaskSummary(
   }, signal, (text) => {
     const result = checkSummary(text);
     return "title" in result ? { value: result.title } : result;
-  }, onRejected);
+  }, onRejected, undefined, unavailable);
 }
 
 /** Best-effort display metadata reporting; no session or main-model context is touched. */

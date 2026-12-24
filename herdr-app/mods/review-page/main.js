@@ -84,7 +84,7 @@ const ROW = 20; // a diff line
 const PIECE = 2000; // the most diff lines review-analyse gives at once
 const PAD = 20; // the page's side margin
 
-const mono = () => settings().font_family ?? "Maple Mono NF";
+const mono = () => settings().font_family ?? "Paper Mono";
 const green = (t) => t.ansi2 ?? t.done;
 
 const STATE = {

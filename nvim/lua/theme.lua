@@ -68,7 +68,15 @@ function M.apply(flavour, opacity)
     })
     vim.cmd.colorscheme("catppuccin-" .. flavour)
 
+    local was_applied = applied_flavour ~= nil
     applied_flavour, applied_opacity = flavour, opacity
+    -- :colorscheme updates highlights immediately, but Neovim defers repainting
+    -- the buffer, winbar and statusline while in command-line mode (e.g. `:G`),
+    -- leaving old-theme syntax on top of the terminal's new background until
+    -- the prompt closes. Force a redraw on live reloads.
+    if was_applied then
+        pcall(vim.cmd.redraw)
+    end
     return flavour
 end
 

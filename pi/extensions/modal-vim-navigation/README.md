@@ -127,7 +127,7 @@ Vim editing drives Pi's own editor through members its types mark private: the
 text and cursor state, the undo stack, line layout and cursor movement
 ([`index.ts`](index.ts) lists them in `EditorInternals`). Transcript keys call the
 fullscreen renderer's `scrollBy`, `scrollToTop`, `scrollToBottom`, and the private
-`scrollToPrompt` and `getPrimaryScrollView`. Checked against Pi 1.6; a Pi upgrade
+`scrollToPrompt` and `getPrimaryScrollView`. Checked against Pi 1.11; a Pi upgrade
 can move them, which the tests below catch. Motions and text objects are plain
 functions over the draft's text in [`draft.ts`](draft.ts).
 

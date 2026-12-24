@@ -7,15 +7,19 @@ import {
   recentRequests,
   reportTaskSummary,
   substantiveRequest,
+  summaryCacheKey,
   summaryModels,
   summaryTarget,
   type HerdrEnvironment,
 } from "./summary.ts";
+import { defaultTitleCacheFile, openTitleCache } from "./title-cache.ts";
 
 export function registerHerdrTaskSummary(
   pi: ExtensionAPI,
   environment: HerdrEnvironment = process.env as HerdrEnvironment,
-  { debounceMs = 500, timeoutMs = 30_000, animationMs = 160 } = {},
+  { debounceMs = 500, timeoutMs = 30_000, animationMs = 160,
+    cacheFile = defaultTitleCacheFile() }:
+    { debounceMs?: number; timeoutMs?: number; animationMs?: number; cacheFile?: string | null } = {},
 ) {
   // No model requests, timers, or session inspection outside a Herdr pane or
   // Herdr app terminal.
@@ -31,7 +35,9 @@ export function registerHerdrTaskSummary(
   let stopAnimation: (() => void) | undefined;
   let lastKey: string | undefined;
   let lastSummary = EMPTY_SESSION_SUMMARY;
-  const cache = new Map<string, string>();
+  const cache = openTitleCache(cacheFile);
+  // Preferred models that failed in this Pi process; a new process tries them again.
+  const unavailable = new Set<string>();
   let reports = Promise.resolve();
 
   function cancel() {
@@ -86,17 +92,18 @@ export function registerHerdrTaskSummary(
   }
 
   function schedule(requests: string[], ctx: ExtensionContext) {
-    // Keyed by the model that names first: while that is gpt-6-luna, switching
-    // the conversation's model asks for nothing new.
-    const namer = summaryModels(ctx)[0];
-    const key = JSON.stringify([namer?.provider, namer?.id, requests]);
+    // Keyed by the preferred model that names first: while that is gpt-6-luna,
+    // switching the conversation's model asks for nothing new, and a failure
+    // that skips that model does not invalidate a cached or last title.
+    const key = summaryCacheKey(requests, ctx);
     if (key === lastKey) return;
     cancel();
     lastKey = key;
     const version = generation;
     const cached = cache.get(key);
     if (cached) lastSummary = cached;
-    if (cached || !namer || !requests.length) {
+    const models = summaryModels(ctx, unavailable);
+    if (cached || !models.length || !requests.length) {
       void publish(lastSummary, version, undefined,
         !cached && requests.length ? failureNote("no model selected") : null);
       return;
@@ -123,7 +130,7 @@ export function registerHerdrTaskSummary(
         try {
           // Bound our wait even if a custom provider ignores cancellation.
           const summary = await Promise.race([
-            generateTaskSummary(requests, namingContext, abort.signal, (reason) => { failure = reason; }),
+            generateTaskSummary(requests, namingContext, abort.signal, (reason) => { failure = reason; }, unavailable),
             cancelled,
           ]);
           if (!summary || abort.signal.aborted || version !== generation || !started) return;
@@ -167,7 +174,6 @@ export function registerHerdrTaskSummary(
     if (ctx.mode !== "tui") return;
     interactive = true;
     started = true;
-    cache.clear();
     restore(ctx);
   });
 
@@ -191,7 +197,6 @@ export function registerHerdrTaskSummary(
     if (!interactive) return;
     started = false;
     cancel();
-    cache.clear();
     // Drain in-flight frames and restore stable text before tearing down this
     // runtime, even on quit. Never leave scrambled metadata behind on the pane.
     await publish(lastSummary, generation, () => true);

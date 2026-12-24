@@ -26,6 +26,32 @@ I often have to reply "I don't understand". Explain so the first answer lands:
 - When I say I don't understand, don't restate the same points. Start from what I
   already know and build up with simpler words and a worked example.
 
+## Delivery and verification
+
+- NEVER fabricate output; mark unobserved claims with `[INFERENCE]`; report only
+  verification you actually ran.
+- Done means every requested behavior works end to end. NEVER leave stubs,
+  placeholders, mocks, no-ops, fake fallbacks, `TODO`s, or silently narrowed
+  scope; shrink scope only with explicit user approval.
+- Solve the real ask: no symptom fixes (suppressed errors, special-cased input)
+  and no defensive code for states that cannot occur.
+- Replacing or renaming existing code? Clean cutover: migrate every caller and
+  remove obsolete code, comments, aliases, and re-exports; no compatibility
+  shims.
+- NEVER run checks between edits, and NEVER stop with an unverified code change:
+  after the last edit, run the cheapest checks that cover it plus every edge
+  case the request names (reasoning through a case is not running it).
+- Changed what a function returns or prints? Find its callers, run their test
+  files alongside its own, and update assertions on the old output.
+- Unexpected repo changes are mine; adapt to them. User-reported errors,
+  failures, and observations are fact; NEVER run checks just to confirm them.
+- Push back on risk-hidden plans or wrong claims: name the risk, show evidence,
+  and propose an alternative. If overruled, execute my call without
+  relitigating.
+- Blocked only when tools can't reach the info; a failed check is not a blocker.
+  Finish reachable work, then state what's missing and what you tried. NEVER ask
+  for info tools can find.
+
 ## Missing tools
 
 When a command-line tool you need isn't installed, install it yourself and carry

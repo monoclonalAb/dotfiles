@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "bin" / "pi-agent"
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "bin" / "pi-agent"
+SLOTS = json.loads((REPO / "pi" / "workflow-models.json").read_text(encoding="utf-8"))["slots"]
 
 FAKE_PI = """#!/usr/bin/env python3
 import json, os, sys
@@ -43,15 +45,13 @@ class PiAgentTest(unittest.TestCase):
         fake.chmod(0o755)
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.pstack = self.tmp / "pstack"
-        (self.pstack / "plugins" / "pstack" / "agents").mkdir(parents=True)
-        (self.pstack / "plugins" / "pstack" / "agents" / "helper.md").write_text(AGENT_FILE)
+        self.agent_file = self.tmp / "helper.md"
+        self.agent_file.write_text(AGENT_FILE)
         self.log = self.tmp / "fake-pi.json"
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.home),
             "TMPDIR": str(self.tmp),
-            "PSTACK_HOME": str(self.pstack),
             "FAKE_PI_LOG": str(self.log),
         }
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -87,15 +87,11 @@ class PiAgentTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("--model", call["args"])
 
-    def test_pstack_model_names_map_to_both_providers(self):
+    def test_short_model_names_resolve_from_workflow_models(self):
         expected = {
-            "claude": "anthropic/claude-opus-5-5",
-            "gpt": "openai-codex/gpt-6.2-sol",
-            "fast": "openai-codex/gpt-6-luna",
-            "opus": "anthropic/claude-opus-5-5",
-            "fable": "anthropic/claude-fable-5-2",
-            "sonnet": "openai-codex/gpt-6.1-sol",
-            "haiku": "openai-codex/gpt-6-luna",
+            "claude": SLOTS["rho.reviewer_claude"]["model"],
+            "gpt": SLOTS["rho.reviewer_gpt"]["model"],
+            "fast": SLOTS["rho.fast_reader"]["model"],
             "openai-codex/gpt-6-astra": "openai-codex/gpt-6-astra",
         }
         for alias, model in expected.items():
@@ -108,10 +104,10 @@ class PiAgentTest(unittest.TestCase):
     def test_other_picks_the_other_provider_than_the_caller(self):
         _, call = self.run_agent("-m", "other", "-p", "hi", env={
             "PI_PROVIDER": "anthropic", "PI_MODEL": "claude-opus-5-5"})
-        self.assertEqual(self.option(call, "--model"), "openai-codex/gpt-6.2-sol")
+        self.assertEqual(self.option(call, "--model"), SLOTS["rho.reviewer_gpt"]["model"])
         _, call = self.run_agent("-m", "other", "-p", "hi", env={
             "PI_PROVIDER": "openai-codex", "PI_MODEL": "gpt-6-astra"})
-        self.assertEqual(self.option(call, "--model"), "anthropic/claude-opus-5-5")
+        self.assertEqual(self.option(call, "--model"), SLOTS["rho.reviewer_claude"]["model"])
         self.log.unlink()
         result, call = self.run_agent("-m", "other", "-p", "hi")
         self.assertEqual(result.returncode, 2)
@@ -148,7 +144,7 @@ class PiAgentTest(unittest.TestCase):
         self.assertEqual(extensions, [str(route), str(fast)])
         # codex-fast has no --fast flag; loading it is what turns fast mode on.
         self.assertNotIn("--fast", call["args"])
-        self.assertEqual(self.option(call, "--model"), "openai-codex/gpt-6.2-sol")
+        self.assertEqual(self.option(call, "--model"), SLOTS["rho.reviewer_gpt"]["model"])
 
     def test_fast_without_the_extension_fails_before_running(self):
         result, call = self.run_agent("-f", "-p", "hi")
@@ -162,12 +158,10 @@ class PiAgentTest(unittest.TestCase):
         self.assertNotIn("--no-mcp", call["args"])
 
     def test_agent_body_without_front_matter_becomes_system_prompt(self):
-        result, call = self.run_agent("-a", "pstack:helper", "-p", "hi")
+        result, call = self.run_agent("-a", str(self.agent_file), "-p", "hi")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("name: helper", call["system"])
         self.assertIn("Do the thing.", call["system"])
-        self.assertIn(f"{self.pstack}/plugins/pstack/skills/poteto-mode/SKILL.md",
-                      call["system"])
         self.assertEqual(list(self.tmp.glob("pi-agent.*")), [], "temp file left behind")
 
     def test_unknown_agent_fails_before_running(self):
@@ -193,6 +187,29 @@ class PiAgentTest(unittest.TestCase):
         self.assertEqual(call["args"][-1], "from stdin")
         _, call = self.run_agent("-p", "- a prompt that looks like an option")
         self.assertEqual(call["args"][-2:], ["--", "- a prompt that looks like an option"])
+
+    def test_resolves_slots_from_workflow_models_file(self):
+        custom = self.tmp / "workflow-models.json"
+        custom.write_text(json.dumps({
+            "slots": {
+                "rho.fast_reader": {
+                    "group": "/rho",
+                    "label": "Fast reader",
+                    "description": "Test override",
+                    "model": "google-vertex/gemini-4-neon",
+                },
+                "custom.critic": {
+                    "group": "Custom",
+                    "label": "Critic",
+                    "description": "New workflow slot",
+                    "model": "deepseek/deepseek-flash",
+                },
+            }
+        }))
+        _, call = self.run_agent("-m", "fast", "-p", "hi", env={"WORKFLOW_MODELS_FILE": str(custom)})
+        self.assertEqual(self.option(call, "--model"), "google-vertex/gemini-4-neon")
+        _, call = self.run_agent("-m", "custom.critic", "-p", "hi", env={"WORKFLOW_MODELS_FILE": str(custom)})
+        self.assertEqual(self.option(call, "--model"), "deepseek/deepseek-flash")
 
     def test_rejects_two_prompts_and_deep_nesting(self):
         result, _ = self.run_agent("-p", "one", "two")

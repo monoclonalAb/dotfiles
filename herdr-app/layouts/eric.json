@@ -208,6 +208,16 @@
                   "part": "warm"
                 }
               }
+            },
+            {
+              "id": "status-nvim-links",
+              "type": "block",
+              "size": {
+                "px": 0
+              },
+              "content": {
+                "mod": "nvim-links"
+              }
             }
           ]
         }
@@ -217,7 +227,7 @@
   ],
   "background": "canvas",
   "window_blur": true,
-  "font": "Maple Mono NF",
+  "font": "Paper Mono",
   "ui_font": "Nunito",
   "terminal_padding": [
     14,
@@ -234,5 +244,8 @@
   ],
   "preview": "mods/spaces-tree/.layout-preview.svg",
   "toast": "toast-filter",
+  "link_handlers": [
+    "nvim-links"
+  ],
   "terminal_opacity": 0
 }

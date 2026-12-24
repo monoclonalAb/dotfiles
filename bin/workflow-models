@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""View, change and check the central workflow model registry (pi/workflow-models.json).
+
+Every workflow in these dotfiles that picks a model reads its slot from
+~/.pi/agent/workflow-models.json (linked from pi/workflow-models.json).
+Adding a slot there automatically exposes it in this CLI and in Pi's
+/workflow-models viewer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+MODEL_RE = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w.-]+)*$")
+SLOT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+# Hardcoded provider/model references that belong in pi/workflow-models.json.
+HARDCODED_MODEL_RE = re.compile(
+    r"\b(?:anthropic|openai-codex|google-vertex|google-antigravity|deepseek|chutes|lithosai|openrouter)"
+    r"/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+)
+
+SCAN_ROOTS = ("bin", "pi", "herdr", "herdr-app")
+
+# Files that legitimately hold model IDs because they are the registry itself,
+# Pi's own settings/model catalog, or wire-protocol adapters — not workflow picks.
+ALLOWLIST_FILES = {
+    "pi/workflow-models.json",
+    "pi/settings.json",
+    "pi/models.json",
+    "pi/extensions/codex-fast/index.ts",
+    "bin/workflow-models",
+}
+ALLOWLIST_PREFIXES = (
+    "pi/extensions/omp-anthropic-route/",
+)
+CODE_COMMENT_PREFIXES = ("#", "//", "/*", "*")
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def registry_path() -> Path:
+    override = os.environ.get("WORKFLOW_MODELS_FILE")
+    if override:
+        return Path(override)
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    linked = home / ".pi" / "agent" / "workflow-models.json"
+    if linked.exists():
+        return linked
+    return repo_root() / "pi" / "workflow-models.json"
+
+
+def load_registry(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(f"workflow-models: registry not found: {path}")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"workflow-models: invalid JSON in {path}: {exc}")
+    slots = data.get("slots")
+    if not isinstance(slots, dict):
+        raise SystemExit(f"workflow-models: {path} must contain a top-level 'slots' object")
+    return data
+
+
+def save_registry(path: Path, data: dict) -> None:
+    # Follow symlinks so atomic rename updates the repo source instead of
+    # replacing the ~/.pi/agent/workflow-models.json symlink with a regular file.
+    target = path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".workflow-models.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def validate_model(model: str) -> str:
+    if not MODEL_RE.match(model):
+        raise SystemExit(f"workflow-models: invalid model '{model}' (expected provider/id)")
+    return model
+
+
+def cmd_list(path: Path, as_json: bool) -> int:
+    data = load_registry(path)
+    slots = data["slots"]
+    if as_json:
+        print(json.dumps(slots, indent=2))
+        return 0
+    groups: dict[str, list[tuple[str, dict]]] = {}
+    for slot_id, entry in slots.items():
+        group = entry.get("group", "Other")
+        groups.setdefault(group, []).append((slot_id, entry))
+    first = True
+    for group, items in groups.items():
+        if not first:
+            print()
+        first = False
+        print(f"{group}")
+        width = max(len(slot_id) for slot_id, _ in items)
+        for slot_id, entry in items:
+            model = entry.get("model", "")
+            label = entry.get("label", slot_id)
+            print(f"  {slot_id:<{width}}  {model:<34}  {label}")
+    return 0
+
+
+def cmd_get(path: Path, slot_id: str) -> int:
+    data = load_registry(path)
+    entry = data["slots"].get(slot_id)
+    if not isinstance(entry, dict) or not isinstance(entry.get("model"), str):
+        known = ", ".join(sorted(data["slots"].keys()))
+        raise SystemExit(f"workflow-models: unknown slot '{slot_id}' (known: {known})")
+    print(entry["model"])
+    return 0
+
+
+def cmd_set(path: Path, slot_id: str, model: str) -> int:
+    validate_model(model)
+    data = load_registry(path)
+    entry = data["slots"].get(slot_id)
+    if not isinstance(entry, dict):
+        raise SystemExit(
+            f"workflow-models: unknown slot '{slot_id}'. "
+            "Use 'workflow-models add' to register a new workflow slot."
+        )
+    old = entry.get("model")
+    entry["model"] = model
+    save_registry(path, data)
+    print(f"{slot_id}: {old} -> {model}")
+    return 0
+
+
+def cmd_add(path: Path, slot_id: str, model: str, group: str, label: str, description: str) -> int:
+    if not SLOT_RE.match(slot_id):
+        raise SystemExit(f"workflow-models: invalid slot id '{slot_id}' (use lowercase letters, digits, '.', '-', '_')")
+    validate_model(model)
+    data = load_registry(path)
+    if slot_id in data["slots"]:
+        raise SystemExit(f"workflow-models: slot '{slot_id}' already exists; use 'set' to change its model")
+    data["slots"][slot_id] = {
+        "group": group,
+        "label": label,
+        "description": description,
+        "model": model,
+    }
+    save_registry(path, data)
+    print(f"added {slot_id} = {model}")
+    return 0
+
+
+def is_test_or_doc(rel: str) -> bool:
+    name = Path(rel).name
+    if ".test." in name or name.startswith("test_") or name == "pty-smoke.py":
+        return True
+    if name.endswith(".md"):
+        # Prompt templates and skills ARE active workflows and must be checked.
+        if rel.startswith("pi/prompts/") or rel.startswith("pi/skills/"):
+            return False
+        return True
+    return False
+
+
+def is_allowlisted(rel: str) -> bool:
+    if rel in ALLOWLIST_FILES:
+        return True
+    if any(rel.startswith(prefix) for prefix in ALLOWLIST_PREFIXES):
+        return True
+    return is_test_or_doc(rel)
+
+
+def check_repo(root: Path) -> list[tuple[str, int, str, str]]:
+    findings: list[tuple[str, int, str, str]] = []
+    # Validate the registry itself first.
+    reg_path = root / "pi" / "workflow-models.json"
+    data = load_registry(reg_path)
+    for slot_id, entry in data["slots"].items():
+        if not isinstance(entry, dict):
+            findings.append(("pi/workflow-models.json", 1, slot_id, "slot entry must be an object"))
+            continue
+        for field in ("group", "label", "description", "model"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val.strip():
+                findings.append(("pi/workflow-models.json", 1, slot_id, f"missing or empty '{field}'"))
+        model = entry.get("model", "")
+        if isinstance(model, str) and model and not MODEL_RE.match(model):
+            findings.append(("pi/workflow-models.json", 1, model, "invalid model format (expected provider/id)"))
+
+    for scan_dir in SCAN_ROOTS:
+        base = root / scan_dir
+        if not base.exists():
+            continue
+        for file_path in sorted(base.rglob("*")):
+            if not file_path.is_file():
+                continue
+            rel = file_path.relative_to(root).as_posix()
+            if "/node_modules/" in f"/{rel}/" or "/__pycache__/" in f"/{rel}/":
+                continue
+            if is_allowlisted(rel):
+                continue
+            try:
+                text = file_path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            is_markdown = rel.endswith(".md")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                stripped = line.strip()
+                if not is_markdown and stripped.startswith(CODE_COMMENT_PREFIXES):
+                    continue
+                for match in HARDCODED_MODEL_RE.finditer(line):
+                    findings.append((
+                        rel,
+                        lineno,
+                        match.group(0),
+                        "hardcoded model; register a slot in pi/workflow-models.json and read it via workflow-models",
+                    ))
+    return findings
+
+
+def cmd_check(root: Path) -> int:
+    findings = check_repo(root)
+    if not findings:
+        print("workflow-models check: OK (no hardcoded workflow models found)")
+        return 0
+    for rel, lineno, token, message in findings:
+        print(f"{rel}:{lineno}: {token}: {message}", file=sys.stderr)
+    print(f"\nworkflow-models check: {len(findings)} issue(s) found.", file=sys.stderr)
+    return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="workflow-models",
+        description="View, change and check workflow model slots in pi/workflow-models.json.",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    p_list = sub.add_parser("list", help="List all workflow model slots")
+    p_list.add_argument("--json", action="store_true", dest="as_json", help="Print slots as JSON")
+
+    p_get = sub.add_parser("get", help="Print the model for one slot")
+    p_get.add_argument("slot", help="Slot id (e.g. rho.fanout_worker)")
+
+    p_set = sub.add_parser("set", help="Change the model for one slot")
+    p_set.add_argument("slot", help="Slot id")
+    p_set.add_argument("model", help="Model as provider/id")
+
+    p_add = sub.add_parser("add", help="Register a new workflow model slot")
+    p_add.add_argument("slot", help="Slot id (e.g. myflow.reviewer)")
+    p_add.add_argument("model", help="Model as provider/id")
+    p_add.add_argument("--group", required=True, help="Group heading in the viewer")
+    p_add.add_argument("--label", required=True, help="Short human-readable label")
+    p_add.add_argument("--description", required=True, help="What uses this slot")
+
+    p_check = sub.add_parser("check", help="Fail if any workflow hardcodes a model outside workflow-models.json")
+    p_check.add_argument("--repo", type=Path, default=None, help="Repository root to check")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cmd = args.command or "list"
+    if cmd == "list":
+        return cmd_list(registry_path(), getattr(args, "as_json", False))
+    if cmd == "get":
+        return cmd_get(registry_path(), args.slot)
+    if cmd == "set":
+        return cmd_set(registry_path(), args.slot, args.model)
+    if cmd == "add":
+        return cmd_add(registry_path(), args.slot, args.model, args.group, args.label, args.description)
+    if cmd == "check":
+        return cmd_check(args.repo or repo_root())
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

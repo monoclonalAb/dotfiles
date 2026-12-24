@@ -136,12 +136,16 @@ Plugin settings live in `~/.config/herdr/plugins/config/<plugin-id>/config.toml`
 **Conversation titles.** OMP rows use OMP's terminal title. Pi rows use the
 [`herdr-task-summary`](../pi/extensions/herdr-task-summary/summary.ts) token: a 2–6
 word title from a small, tool-free background request (this uses provider quota).
-It goes to `openai-codex/gpt-6-luna` whatever model the conversation uses, so
-switching models asks for no new title. When luna fails or Pi has no login for it,
-the conversation's own model writes the title. The model is `SUMMARY_MODEL` in that
-file. A scramble animation shows while it is pending; failures
-keep the previous title. If a conversation keeps `New conversation`, its pane's
-`task_summary_error` token says why:
+It tries `openai-codex/gpt-6-luna` first, then `deepseek/deepseek-flash`, then the
+conversation's own model (`SUMMARY_MODEL` and `SUMMARY_FALLBACK_MODEL` in that
+file), skipping models without a login or that failed in this Pi process. So
+switching models usually asks for no new title, and in China the DeepSeek fallback
+names it without changing the preference; a new Pi tries luna again. Titles are
+saved in `~/.local/state/pi/herdr-task-summary/titles.json` (at most 32, merged
+across Pi processes), so reopening or unparking an unchanged conversation makes no
+request. A new user request still does. A scramble animation shows while it is
+pending; failures keep the previous title. If a conversation keeps
+`New conversation`, its pane's `task_summary_error` token says why:
 `herdr pane list | jq '.result.panes[] | {pane_id, tokens}'`. The next good title
 clears it.
 

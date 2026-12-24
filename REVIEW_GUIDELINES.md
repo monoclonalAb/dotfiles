@@ -14,6 +14,10 @@ Report them as [P0] or [P1]:
 - **It changes model context without approval.** A Pi extension adds tools or
   rewrites prompts, messages or requests without an approved exception in
   `pi/extensions/README.md`.
+- **It hardcodes a workflow model.** A workflow script, Pi extension, prompt or
+  skill hardcodes a `provider/id` model instead of registering a slot in
+  `pi/workflow-models.json` and reading it at runtime (`bin/workflow-models check`
+  must pass).
 - **It lies.** A doc or README states behaviour the code no longer has, or gives
   a command that would fail.
 

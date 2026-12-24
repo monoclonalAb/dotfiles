@@ -917,7 +917,7 @@ export default class ReviewNav extends View {
 }
 
 // The UI font is the layout's; code and paths use the terminal font.
-const mono = () => settings().font_family ?? "Maple Mono NF";
+const mono = () => settings().font_family ?? "Paper Mono";
 
 // A state's colour: green ready, red when something blocks, blue while
 // waiting on someone, dim for drafts and the unknown.

@@ -46,13 +46,19 @@ Display-only extensions (no approval needed, but keep them that way):
   `task_summary_error`). It observes user messages
   without changing them and names the task with a separate, tool-free
   `ctx.modelRegistry.complete` request containing only recent user text (never the
-  system prompt, tool output or images). That request goes to `SUMMARY_MODEL`
-  (`openai-codex/gpt-6-luna`) when Pi has a login for it, and to the conversation's
-  model when that is missing or fails; it costs provider usage. Titles
-  stay in memory and nothing is written to the session. When naming fails, the
-  timestamped reason goes to the pane's display-only `task_summary_error` token
-  (no files); a successful title or a new empty session clears it. It only
-  generates titles; there is no separate conversation-summary request.
+  system prompt, tool output or images). That request reads
+  `naming.session_title` and `naming.session_title_fallback` from
+  [`pi/workflow-models.json`](../workflow-models.json) (editable via
+  `/workflow-models`), then falls back to the conversation's model, skipping missing
+  logins and preferred models that fail in this Pi process (network, auth,
+  timeout and provider errors, not rejected output); it costs provider usage.
+  Titles are saved in `~/.local/state/pi/herdr-task-summary/titles.json` (at most
+  32, merged across Pi processes) and nothing is written to the session, so
+  reopening or unparking an unchanged conversation asks for no new title. When
+  naming fails, the timestamped reason goes to the pane's display-only
+  `task_summary_error` token; a successful title or a new empty session clears
+  it. It only generates titles; there is no separate conversation-summary
+  request.
 - `token-speed/` shows output tokens per second in the footer and reports
   session and per-model averages through `/tps`. While a reply streams it shows
   a `~` estimate (streamed characters ÷ 4, Pi's own heuristic, over time since
@@ -62,6 +68,12 @@ Display-only extensions (no approval needed, but keep them that way):
   `message_update`, `tool_execution_start`, lifecycle), writes nothing to the
   session and adds nothing to model context. The number uses the theme's code
   colour, so it stays distinct from the quota percentages.
+- `quiet-mcp-notices/` softens Pi's startup MCP warning: when every problem it
+  lists is a failed connection, the long yellow warning becomes one info line
+  naming the unavailable servers and pointing to `/mcp` for the errors. Config
+  errors, sign-ins, demoted tools and all other notifications are unchanged. It
+  wraps the shared `ctx.ui.notify` at `session_start`; display only, nothing
+  reaches the model.
 
 Herdr's official `herdr-agent-state.ts` is generated outside this repository by
 `herdr integration install pi` (see the [Herdr setup](../../docs/HERDR.md#install)).
@@ -85,6 +97,11 @@ This README is a development policy only. Pi does not load it into model context
 
 ## Runtime controls
 
+- [`workflow-models/`](workflow-models/README.md) registers `/workflow-models`
+  to view and switch every workflow model slot in
+  [`pi/workflow-models.json`](../workflow-models.json) (namers, `/rho`,
+  Review mode tours, and any new slot added there). Command-only and
+  UI-only; nothing reaches the model.
 - [`compact-ui/`](compact-ui/README.md) replaces the quiet-startup header with one expandable line, and redraws Pi's footer in two rows (folder and model, then extension statuses and usage figures) with each value coloured. The footer's text is Pi's own. It wraps `render` on Pi's own footer class rather than setting an extension footer, so the layout holds while `/new` or `/reload` loads extensions again.
 - [`quota-footer/`](quota-footer/README.md) polls quota endpoints with Pi's own logins in interactive sessions and shows usage in the footer; `/usage` covers every saved account. Claude readings are cached privately per login outside Git.
 - `mcp-idle-stop/` stops the session's local (stdio) MCP server processes once Pi has had no agent run for 10 minutes (`PI_MCP_IDLE_STOP_SECONDS` overrides it). A server that starts while Pi is idle, as after `/mcp reconnect`, restarts the clock, and a stop that finds Pi busy (compacting, say) waits another 10 minutes. `/mcp` then shows them as disconnected, and Pi starts one again on the next call to its tools. It wraps `child_process.spawn` to record the detached children Pi spawns, and signals only the process groups of those whose command and arguments are a stdio server in the `mcp.json` files Pi read. Tools, server instructions and the model's `mcp_servers` section are unchanged.

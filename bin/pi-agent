@@ -1,22 +1,21 @@
 #!/bin/sh
 # pi-agent: run one helper agent. It is a separate Pi process that answers one
-# prompt in print mode and exits. pstack's skills call these subagents; see
-# docs/AGENT-TOOLS.md (pstack). The child loads no skills, no MCP servers and no
-# extensions except the Claude OAuth route (and codex-fast with -f), so it
-# cannot change the caller's Herdr pane, and it saves no session.
+# prompt in print mode and exits; see docs/AGENT-TOOLS.md (rho and helper
+# agents). The child loads no skills, no MCP servers and no extensions except
+# the Claude OAuth route (and codex-fast with -f), so it cannot change the
+# caller's Herdr pane, and it saves no session.
 set -eu
 
 usage() {
     cat >&2 <<'EOF'
 usage: pi-agent [options] [--] [prompt ...]
   -m, --model MODEL      other (the caller's other provider: Claude <-> GPT),
-                         claude, gpt, fast, the pstack names opus, fable,
-                         sonnet, haiku, or provider/id
+                         claude, gpt, fast, any slot in workflow-models.json
+                         (e.g. rho.fanout_worker), or provider/id
                          (default: the calling Pi session's model)
   -t, --thinking LEVEL   off, minimal, low, medium, high, xhigh or max
                          (default: the calling session's level)
-  -a, --agent NAME|FILE  a pstack agent (poteto-agent, comment-sicko, ...) or a
-                         Markdown file; its body is added to the system prompt
+  -a, --agent FILE       a Markdown file whose body is added to the system prompt
   -r, --readonly         remove the edit and write tools (bash stays)
   -f, --fast             Codex fast mode (priority tier, more ChatGPT credits):
                          loads codex-fast, which is on for the models it
@@ -30,7 +29,6 @@ EOF
     exit 2
 }
 
-pstack_root=${PSTACK_HOME:-$HOME/.local/share/pstack}/plugins/pstack
 route_extension=$HOME/.pi/agent/extensions/omp-anthropic-route/index.ts
 fast_extension=$HOME/.pi/agent/extensions/codex-fast/index.ts
 max_depth=3
@@ -85,9 +83,17 @@ elif [ -z "$prompt" ]; then
 fi
 [ -n "$prompt" ] || { printf 'pi-agent: empty prompt\n' >&2; usage; }
 
-# Short model names. "other" gives a reviewer from the other provider than the
-# caller, so a second opinion never comes from the same model family. The
-# pstack names map so its review panels mix Claude and GPT too.
+# Short model names and workflow-models.json slots. "other" gives a reviewer
+# from the other provider than the caller, so a second opinion never comes from
+# the same model family. All concrete model IDs live in pi/workflow-models.json.
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+workflow_models_bin=$script_dir/workflow-models
+[ -x "$workflow_models_bin" ] || workflow_models_bin=workflow-models
+
+resolve_slot() {
+    "$workflow_models_bin" get "$1"
+}
+
 case $model in
     other)
         case ${PI_PROVIDER:-} in
@@ -98,14 +104,12 @@ case $model in
         esac ;;
 esac
 case $model in
-    claude) model=anthropic/claude-opus-5-5 ;;
-    gpt) model=openai-codex/gpt-6.2-sol ;;
-    fast) model=openai-codex/gpt-6-luna ;;
-    opus) model=anthropic/claude-opus-5-5 ;;
-    fable) model=anthropic/claude-fable-5-2 ;;
-    sonnet) model=openai-codex/gpt-6.1-sol ;;
-    haiku) model=openai-codex/gpt-6-luna ;;
+    claude) model=$(resolve_slot rho.reviewer_claude) ;;
+    gpt) model=$(resolve_slot rho.reviewer_gpt) ;;
+    fast) model=$(resolve_slot rho.fast_reader) ;;
     inherit-parent|auto) model=$parent_model ;;
+    */*|'') ;;
+    *.*) model=$(resolve_slot "$model") ;;
 esac
 
 set -- -p --no-session --no-extensions --no-prompt-templates
@@ -129,10 +133,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [ -n "$agent" ]; then
-    case $agent in
-        */*|*.md) agent_file=$agent ;;
-        *) agent_file=$pstack_root/agents/${agent#pstack:}.md ;;
-    esac
+    agent_file=$agent
     if ! [ -f "$agent_file" ]; then
         printf 'pi-agent: no agent file %s\n' "$agent_file" >&2
         exit 1
@@ -142,8 +143,6 @@ if [ -n "$agent" ]; then
     awk 'NR == 1 && $0 == "---" { inside = 1; next }
          inside && $0 == "---" { inside = 0; next }
          !inside' "$agent_file" > "$system_file"
-    printf '\nThe poteto-mode skill is at %s/skills/poteto-mode/SKILL.md.\n' \
-        "$pstack_root" >> "$system_file"
     set -- "$@" --append-system-prompt "$system_file"
 fi
 

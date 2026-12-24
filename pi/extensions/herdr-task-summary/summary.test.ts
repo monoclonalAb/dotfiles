@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,6 +15,7 @@ import {
   MAX_FAILURE_LENGTH,
   MAX_RECENT_REQUESTS,
   MAX_REQUEST_LENGTH,
+  SUMMARY_FALLBACK_MODEL,
   SUMMARY_MODEL,
   checkSummary,
   completeSideRequest,
@@ -23,16 +25,22 @@ import {
   recentRequests,
   reportTaskSummary,
   substantiveRequest,
+  summaryCacheKey,
+  summaryModelKey,
   summaryModels,
   summaryTarget,
   validateSummary,
   type CommandRunner,
 } from "./summary.ts";
+import { MAX_TITLE_CACHE_ENTRIES, openTitleCache } from "./title-cache.ts";
 
 const environment = { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_BIN_PATH: "/opt/herdr" };
 const user = (content: unknown) => ({ type: "message", message: { role: "user", content } });
 const response = (text: string, stopReason = "stop") => ({ stopReason, content: [{ type: "text", text }] });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const cacheRoot = mkdtempSync(join(tmpdir(), "pi-summary-cache-"));
+let cacheCount = 0;
+const freshCacheFile = () => join(cacheRoot, `titles-${++cacheCount}.json`);
 async function until(predicate: () => boolean) {
   for (let index = 0; index < 200; index++) {
     if (predicate()) return;
@@ -47,17 +55,17 @@ function deferred<T = any>() {
 }
 
 const luna = { ...SUMMARY_MODEL };
-/** A model registry without gpt-6-luna unless `quick` is given; `loggedIn: false` models have no login. */
-function registry(complete: (...args: any[]) => Promise<any>, quick?: any) {
+/** A model registry with only the given preferred models; `loggedIn: false` models have no login. */
+function registry(complete: (...args: any[]) => Promise<any>, ...available: any[]) {
   return {
-    find: (provider: string, id: string) => provider === quick?.provider && id === quick?.id ? quick : undefined,
+    find: (provider: string, id: string) => available.find((model) => model.provider === provider && model.id === id),
     hasConfiguredAuth: (model: any) => model.loggedIn !== false,
     complete,
   };
 }
 
 function harness(complete: (...args: any[]) => Promise<any> = async () => response("Diagnose login hang"),
-  options: { debounceMs?: number; timeoutMs?: number; animationMs?: number } = { debounceMs: 0, timeoutMs: 1000 },
+  options: { debounceMs?: number; timeoutMs?: number; animationMs?: number; cacheFile?: string | null } = { debounceMs: 0, timeoutMs: 1000 },
   env = environment) {
   const handlers = new Map<string, (...args: any[]) => any>();
   const calls: any[][] = [];
@@ -83,7 +91,10 @@ function harness(complete: (...args: any[]) => Promise<any> = async () => respon
       return { code: 0, stdout: "", stderr: "", killed: false };
     },
   };
-  registerHerdrTaskSummary(pi as never, env, options);
+  registerHerdrTaskSummary(pi as never, env, {
+    ...options,
+    cacheFile: options.cacheFile === undefined ? freshCacheFile() : options.cacheFile,
+  });
   const emit = (name: string, event = {}) => handlers.get(name)?.(event, ctx);
   return { ctx, calls, reports, failures, entries, handlers, emit,
     async message(content: unknown) {
@@ -234,7 +245,7 @@ test("slow metadata IPC never queues a backlog of animation frames", async () =>
       await gate.promise;
       return { code: 0 };
     },
-  } as never, environment, { debounceMs: 0, animationMs: 1 });
+  } as never, environment, { debounceMs: 0, animationMs: 1, cacheFile: null });
   h.entries.push(user("Fix login"));
   handlers.get("session_start")!({}, h.ctx);
   await until(() => titles.length === 1 && h.calls.length === 1);
@@ -443,7 +454,7 @@ test("a second shutdown, such as a quit during /new, still waits for the stable 
       await gate.promise;
       return { code: 0 };
     },
-  } as never, environment, { debounceMs: 0, animationMs: 1 });
+  } as never, environment, { debounceMs: 0, animationMs: 1, cacheFile: null });
   h.entries.push(user("Fix login"));
   handlers.get("session_start")!({}, h.ctx);
   // An animation frame is being sent when /new shuts the session down.
@@ -702,7 +713,7 @@ test("metadata publications are serialized and shutdown drains in-flight IPC", a
       finished.push(title);
       return { code: 0 };
     },
-  } as never, environment, { debounceMs: 0 });
+  } as never, environment, { debounceMs: 0, cacheFile: null });
   handlers.get("session_start")!({}, ctx);
   await until(() => started.length === 1);
   handlers.get("message_end")!({ message: { role: "user", content: "Fix login" } }, ctx);
@@ -786,7 +797,7 @@ test("the default entry point makes only title requests and publishes only title
       labels.push(args);
       return { code: 0, stdout: "", stderr: "", killed: false };
     },
-  } as never, { HC_TERMINAL_ID: "t7" }, { debounceMs: 0, timeoutMs: 1000 });
+  } as never, { HC_TERMINAL_ID: "t7" }, { debounceMs: 0, timeoutMs: 1000, cacheFile: null });
   const emit = async (name: string, event = {}) => {
     for (const handler of handlers.get(name) ?? []) await handler(event, ctx);
   };
@@ -828,7 +839,7 @@ test("in the Herdr app a pending title is one mark, not animation frames", async
       labels.push(args);
       return { code: 0, stdout: "", stderr: "", killed: false };
     },
-  } as never, { HC_TERMINAL_ID: "t7" }, { debounceMs: 0, timeoutMs: 1000, animationMs: 1 });
+  } as never, { HC_TERMINAL_ID: "t7" }, { debounceMs: 0, timeoutMs: 1000, animationMs: 1, cacheFile: null });
   await handlers.get("session_start")?.({}, ctx);
   await handlers.get("message_end")?.(user("Why does login redirect loop?"), ctx);
   await until(() => labels.some((args) => args.includes("task_summary_pending=1")));
@@ -838,4 +849,154 @@ test("in the Herdr app a pending title is one mark, not animation frames", async
   await until(() => labels.at(-1)?.at(-1) === "task_summary=Repair login redirect");
   assert.ok(whilePending <= 3, `no frames while pending (${whilePending} label writes)`);
   assert.ok(labels.at(-1)!.includes("task_summary_pending="), "the final title clears the pending mark");
+});
+
+test("title models prefer luna, then DeepSeek Flash, then the conversation's model", () => {
+  const selected = { provider: "test", id: "selected" };
+  const deepseek = { ...SUMMARY_FALLBACK_MODEL };
+  const none = async () => response("unused");
+  assert.deepEqual(summaryModels({ model: selected, modelRegistry: registry(none, luna, deepseek) } as never),
+    [luna, deepseek, selected]);
+  assert.deepEqual(summaryModels({ model: selected, modelRegistry: registry(none, deepseek) } as never),
+    [deepseek, selected]);
+  assert.deepEqual(summaryModels({ model: deepseek, modelRegistry: registry(none, deepseek) } as never), [deepseek]);
+  // A failed preferred model is skipped, while the conversation's model stays the last resort.
+  assert.deepEqual(summaryModels({ model: selected, modelRegistry: registry(none, luna, deepseek) } as never,
+    new Set([summaryModelKey(luna)])), [deepseek, selected]);
+  assert.deepEqual(summaryModels({ model: deepseek, modelRegistry: registry(none, luna, deepseek) } as never,
+    new Set([summaryModelKey(luna), summaryModelKey(deepseek)])), [deepseek]);
+});
+
+test("only provider failures mark a preferred model unavailable, never invalid output", async () => {
+  const selected = { provider: "test", id: "selected" };
+  const deepseek = { ...SUMMARY_FALLBACK_MODEL };
+  const tried: string[] = [];
+  const unavailable = new Set<string>();
+  let mode: "invalid" | "error" = "invalid";
+  const ctx = {
+    model: selected,
+    modelRegistry: registry(async (model: any) => {
+      tried.push(model.id);
+      if (model.id === luna.id) {
+        return mode === "invalid" ? response("word")
+          : { ...response(""), stopReason: "error", errorMessage: "usage limit" };
+      }
+      return response("Diagnose login hang");
+    }, luna, deepseek),
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await generateTaskSummary(["Fix login"], ctx as never, signal, undefined, unavailable),
+    "Diagnose login hang");
+  assert.deepEqual(tried.splice(0), ["gpt-6-luna", "deepseek-flash"]);
+  assert.equal(unavailable.size, 0, "rejected output is not a provider failure");
+  mode = "error";
+  assert.equal(await generateTaskSummary(["Fix signup"], ctx as never, signal, undefined, unavailable),
+    "Diagnose login hang");
+  assert.deepEqual([...unavailable], [summaryModelKey(luna)]);
+  tried.length = 0;
+  assert.equal(await generateTaskSummary(["Fix logout"], ctx as never, signal, undefined, unavailable),
+    "Diagnose login hang");
+  assert.deepEqual(tried, ["deepseek-flash"]);
+  // A stalled preferred model is remembered too.
+  const stalled = new Set<string>();
+  const stalledCtx = {
+    model: selected,
+    modelRegistry: registry(async (model: any) => model.id === luna.id
+      ? new Promise(() => {}) : response("value"), luna, deepseek),
+  };
+  assert.equal(await completeSideRequest(stalledCtx as never, { messages: [] } as never,
+    new AbortController().signal, (text) => ({ value: text }), () => {}, 20, stalled), "value");
+  assert.deepEqual([...stalled], [summaryModelKey(luna)]);
+  // The cache key ignores which preferred model failed and whether the conversation model switched.
+  const key = summaryCacheKey(["Fix login"], ctx as never);
+  assert.equal(summaryCacheKey(["Fix login"], { ...ctx, model: { provider: "other", id: "model" } } as never), key);
+  assert.deepEqual(JSON.parse(key), [luna.provider, luna.id, ["Fix login"]]);
+});
+
+test("failing luna is skipped for later titles in the same Pi process", async () => {
+  const deepseek = { ...SUMMARY_FALLBACK_MODEL };
+  const h = harness(async (model, context) => {
+    const latest = JSON.parse(context.messages[0].content).recentUserRequests.at(-1);
+    if (model.id === luna.id) throw Error("network unreachable");
+    return response(latest.includes("signup") ? "Repair signup form" : "Diagnose login hang");
+  });
+  h.ctx.modelRegistry = registry(h.ctx.modelRegistry.complete, luna, deepseek);
+  await h.emit("session_start");
+  await h.message("Fix login");
+  await until(() => h.title() === "Diagnose login hang");
+  assert.deepEqual(h.calls.map(([model]) => model.id), ["gpt-6-luna", "deepseek-flash"]);
+  // Restoring the same branch hits the cache instead of retrying luna.
+  await h.emit("session_tree");
+  await tick();
+  assert.equal(h.calls.length, 2);
+  await h.message("Now fix signup");
+  await until(() => h.title() === "Repair signup form");
+  assert.deepEqual(h.calls.map(([model]) => model.id), ["gpt-6-luna", "deepseek-flash", "deepseek-flash"]);
+  await h.emit("session_shutdown");
+});
+
+test("saved titles survive park and unpark without another model request", async () => {
+  const cacheFile = freshCacheFile();
+  const entries = [user("My browser keeps spinning after login, why?")];
+  let calls = 0;
+  const start = () => {
+    const handlers = new Map<string, (...args: any[]) => any>();
+    const reports: string[] = [];
+    const ctx = {
+      mode: "tui",
+      model: { provider: "test", id: "selected" },
+      modelRegistry: registry(async (_model: any, request: any) => {
+        calls++;
+        const latest = JSON.parse(request.messages[0].content).recentUserRequests.at(-1);
+        return response(latest.includes("signup") ? "Repair signup form" : "Diagnose login hang");
+      }),
+      sessionManager: { getBranch: () => entries },
+    };
+    const pi = {
+      on(name: string, handler: (...args: any[]) => any) { handlers.set(name, handler); },
+      async exec(_command: string, args: string[]) { reports.push(args.at(-1)!); return { code: 0 }; },
+    };
+    registerHerdrTaskSummary(pi as never, environment, { debounceMs: 0, timeoutMs: 1000, cacheFile });
+    return { handlers, reports, ctx };
+  };
+  const first = start();
+  await first.handlers.get("session_start")!({}, first.ctx);
+  await until(() => first.reports.at(-1) === `${HERDR_SUMMARY_TOKEN}=Diagnose login hang`);
+  assert.equal(calls, 1);
+  await first.handlers.get("session_shutdown")!({}, first.ctx);
+
+  // A fresh Pi process, as focus reopening a parked conversation starts.
+  const second = start();
+  await second.handlers.get("session_start")!({}, second.ctx);
+  await until(() => second.reports.at(-1) === `${HERDR_SUMMARY_TOKEN}=Diagnose login hang`);
+  assert.equal(calls, 1, "the saved title is restored without a model request");
+  await second.handlers.get("message_end")!(
+    { message: { role: "user", content: "Now fix the signup form" } }, second.ctx);
+  await until(() => second.reports.at(-1) === `${HERDR_SUMMARY_TOKEN}=Repair signup form`);
+  assert.equal(calls, 2);
+  await second.handlers.get("session_shutdown")!({}, second.ctx);
+});
+
+test("the saved title cache tolerates bad files, merges across processes and stays bounded", async () => {
+  const file = freshCacheFile();
+  await writeFile(file, "{ not json");
+  const first = openTitleCache(file);
+  assert.equal(first.get("key"), undefined);
+  first.set("key", "Valid title");
+  assert.equal(openTitleCache(file).get("key"), "Valid title");
+  // Another Pi process writes while this one is open.
+  const second = openTitleCache(file);
+  second.set("second", "Another title");
+  assert.equal(first.get("second"), "Another title");
+  // An invalid title on disk is ignored rather than shown.
+  const parsed = JSON.parse(await readFile(file, "utf8"));
+  parsed.titles.forged = "x";
+  await writeFile(file, JSON.stringify(parsed));
+  assert.equal(openTitleCache(file).get("forged"), undefined);
+  const many = openTitleCache(file);
+  for (let index = 0; index < MAX_TITLE_CACHE_ENTRIES + 5; index++) {
+    many.set(`k${index}`, `Title number ${index}`);
+  }
+  const saved = JSON.parse(await readFile(file, "utf8")).titles;
+  assert.equal(Object.keys(saved).length, MAX_TITLE_CACHE_ENTRIES);
 });

@@ -1,0 +1,52 @@
+{
+  "slots": {
+    "naming.session_title": {
+      "group": "Naming",
+      "label": "Session title",
+      "description": "Primary model that names Pi sidebar chats (herdr-task-summary).",
+      "model": "openai-codex/gpt-6-luna"
+    },
+    "naming.session_title_fallback": {
+      "group": "Naming",
+      "label": "Session title fallback",
+      "description": "Backup model for Pi sidebar titles when the primary is unreachable or signed out.",
+      "model": "deepseek/deepseek-flash"
+    },
+    "naming.task_launcher": {
+      "group": "Naming",
+      "label": "Task launcher",
+      "description": "Names new branches, Spaces, and Pi sessions in Herdr Pi Tasks.",
+      "model": "openai-codex/gpt-6-luna"
+    },
+    "rho.reviewer_claude": {
+      "group": "/rho",
+      "label": "Reviewer (Claude)",
+      "description": "pi-agent -m claude, and -m other when the caller is not on Anthropic.",
+      "model": "anthropic/claude-opus-5-6"
+    },
+    "rho.reviewer_gpt": {
+      "group": "/rho",
+      "label": "Reviewer (GPT)",
+      "description": "pi-agent -m gpt, and -m other when the caller is on Anthropic.",
+      "model": "openai-codex/gpt-6.3-astra"
+    },
+    "rho.fast_reader": {
+      "group": "/rho",
+      "label": "Fast reader",
+      "description": "pi-agent -m fast — parallel read-only readers in /rho and /rho plan.",
+      "model": "openai-codex/gpt-6-luna"
+    },
+    "rho.fanout_worker": {
+      "group": "/rho",
+      "label": "Fan-out worker",
+      "description": "Model launched for each parallel /rho fan-out worker Space.",
+      "model": "openai-codex/gpt-6.3-astra"
+    },
+    "review.tour": {
+      "group": "Review",
+      "label": "PR tour writer",
+      "description": "Writes pull request overviews and tours in Review mode (bin/review-analyse).",
+      "model": "openai-codex/gpt-6.2-sol"
+    }
+  }
+}

@@ -53,8 +53,8 @@
       "apiKey": "!/usr/bin/security find-generic-password -a pi -s chutes -w",
       "models": [
         {
-          "id": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
-          "name": "DeepSeek V4.1 Flash 1017 Uncensored (Dealign)",
+          "id": "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
+          "name": "DeepSeek V4.1 Flash 1214 Uncensored (Dealign)",
           "reasoning": true,
           "input": [
             "text",
@@ -63,9 +63,9 @@
           "contextWindow": 1048576,
           "maxTokens": 393216,
           "cost": {
-            "input": 0.25,
-            "output": 1.07,
-            "cacheRead": 0.025,
+            "input": 0.55,
+            "output": 1.4,
+            "cacheRead": 0.077,
             "cacheWrite": 0
           },
           "compat": {

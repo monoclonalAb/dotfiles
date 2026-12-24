@@ -270,7 +270,7 @@ interface EditorInternals {
   moveCursor(deltaLine: number, deltaCol: number): void;
   isOnFirstVisualLine(): boolean;
   isOnLastVisualLine(): boolean;
-  buildVisualLineMap(width: number): Array<{ logicalLine: number; startCol: number; length: number }>;
+  getVisualLayout(width: number): { rows: Array<{ logicalLine: number; startCol: number; length: number }> };
   segment(text: string, mode: "grapheme"): Iterable<{ index: number; segment: string }>;
   setCursorCol(col: number): void;
   exitHistoryBrowsing(): void;
@@ -1274,7 +1274,7 @@ export class VimNavigationEditor extends ClipboardImageEditor {
         if (span.start < span.end || span.newline) spans.set(line, span);
       }
     }
-    const visualLines = internals.buildVisualLineMap(internals.lastWidth);
+    const visualLines = internals.getVisualLayout(internals.lastWidth).rows;
     const padding = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
     const output = [...rendered];
     for (let row = 0; row < internals.renderedVisibleLineCount; row++) {

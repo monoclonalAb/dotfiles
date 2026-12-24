@@ -93,13 +93,14 @@ context.
 | [`quota-router`](../pi/extensions/quota-router/README.md) | `/accounts` picker: switch logins, choose main, manage saved accounts and automation; `/route` controls fallback when a login hits a limit |
 | [`compact-ui`](../pi/extensions/compact-ui/README.md) | One-line startup header (enable **Quiet startup** in `/settings`) and a two-row coloured footer: folder and model, then statuses and usage |
 | `mcp-idle-stop` | Stops the session's local (stdio) MCP servers after 10 idle minutes; Pi starts each again on the next call to its tools |
+| `quiet-mcp-notices` | Turns Pi's long startup warning about failed MCP connections into one info line naming the unavailable servers (`/mcp` shows the errors); config errors and sign-ins stay warnings |
 | `restart` | A line just above the input box when the session is out of date: a newer Pi is installed (`/restart` reopens the same conversation in a new Pi in the same pane; `/reload` does not update Pi itself), or extensions, prompt templates, settings, keybindings, `mcp.json` or AGENTS.md files changed since it started (`/reload`) (below) |
 | [`pi-compat`](../pi/extensions/pi-compat/README.md) | After each Pi update, runs once the tests of the workflows that use Pi internals (Vim editing, Pi Tasks, account switching, compact footer, Claude via OMP and others); failures show in the footer, `pi-compat-check --status` has the logs |
 | `token-speed` | Output tokens per second in the footer: a live `~` estimate while a reply streams, then the exact rate; `/tps` adds session and per-model averages |
 | [`local-file-links`](../pi/extensions/local-file-links/README.md) | Clickable file links that open in Neovim |
 | [`readable-transcript`](../pi/extensions/readable-transcript/README.md) | Frames thinking blocks behind a `│` rail and tidies `codemode` and multi-line `bash` script rows (display only) |
 | [`park-idle`](../pi/extensions/park-idle/README.md) | Quits a Pi idle for two hours to free its memory; the [`pi`](../bin/pi) wrapper keeps the terminal and reopens the conversation on focus, a click or a key ([Herdr app](HERDR-APP.md#idle-conversations)) |
-| `herdr-task-summary` | Conversation titles in the Herdr sidebar (small model request per task; see [`HERDR.md`](HERDR.md#agent-state)); titles only, no background conversation summaries |
+| `herdr-task-summary` | Conversation titles in the Herdr sidebar (small model request per new task, cached in `~/.local/state/pi/herdr-task-summary/titles.json`; see [`HERDR.md`](HERDR.md#agent-state)); titles only, no background conversation summaries |
 | [`omp-anthropic-route`](../pi/extensions/omp-anthropic-route/README.md) | Sends Claude OAuth requests in OMP's reviewed shape (below) |
 
 **After a Pi update.** A running Pi keeps the version it started with; the
@@ -199,7 +200,6 @@ has the same commands. Use only placeholders both harnesses expand (`$ARGUMENTS`
   the person is outside `witheveryday.ai` and never drafts in an `ext-` channel.
 - `/rho <task>`: the default way to work on a task (below).
 - `/rho-verify [notes]`: give a project its own way to prove a change (below).
-- `/poteto <task>`: work on the task in pstack's poteto-mode (below).
 
 ### HTML artifacts
 
@@ -308,43 +308,13 @@ purpose. Status and next steps:
 with no session, skills or MCP servers, and no extensions except
 `omp-anthropic-route`, so it cannot touch the caller's Herdr pane. `-m other`
 picks the other model family than the calling session (Claude or GPT), which is
-how `/rho` gets its second opinion. `-m claude`, `gpt` (GPT-6.2 Sol), `fast`
-(GPT-6 Luna) and pstack's names also work. `-f` loads `codex-fast`, which is
+how `/rho` gets its second opinion. `-m claude`, `gpt`, `fast`, and any slot in
+[`pi/workflow-models.json`](../pi/workflow-models.json) also work (view or
+change them with `/workflow-models`). `-f` loads `codex-fast`, which is
 on by default, so a GPT child uses Codex fast mode (more ChatGPT credits);
 without `-f` a child runs at the normal tier. `/rho` passes it to its reviewer,
 and it does nothing for Claude. Each Claude child runs the route's preflight,
 including one small probe request. See `pi-agent --help`.
-
-### pstack
-
-[pstack](https://github.com/cursor/plugins/tree/main/pstack) is Lauren Tan's set
-of skills for verified agent work. It is kept as reference and a short
-experiment until `/rho` replaces it; the plan removes it afterwards. Pi runs it
-skills-only. The pstack Pi extension is not installed, because it registers
-tools and adds instructions to every turn, which the
-[extension policy](../pi/extensions/README.md) forbids.
-
-The skills come from the Pi port
-[`michael-denyer/pstack-claude`](https://github.com/michael-denyer/pstack-claude),
-cloned outside this repository at a reviewed commit:
-
-```sh
-git clone https://github.com/michael-denyer/pstack-claude ~/.local/share/pstack
-git -C ~/.local/share/pstack checkout 513c0886b79a   # v0.9.120
-```
-
-To update, run `git -C ~/.local/share/pstack fetch`, read
-`git -C ~/.local/share/pstack log --stat HEAD..origin/main`, check out the
-reviewed commit, and change the pin above.
-
-- `/poteto <task>` ([`pi/prompts/poteto.md`](../pi/prompts/poteto.md)) is the
-  entry point. The agent reads `poteto-mode` by path, and the prompt maps
-  pstack's Claude Code tools to what exists here.
-- `/skill` does not list pstack's skills: their entry in Pi's `skills` setting
-  was removed on 2026-11-26 after none had been used. `/poteto` and `pi-agent -a`
-  still read the clone by path.
-- Subagents run through `pi-agent` (above), which maps pstack's `opus` and
-  `fable` to Claude and `sonnet` and `haiku` to GPT-6.1 Sol and GPT-6 Luna.
 
 ### MCP servers
 

@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -119,7 +119,15 @@ export async function main(args) {
   const keybindings = modules.bindings.KeybindingsManager.create(agentDir);
   if (models.length === 0) throw new Error("No available Pi models. Configure a provider with /login in Pi, then reopen Pi Tasks.");
   const startup = startupModel(defaults, cycleModels);
-  const namer = createNamer(runtime, models, [config.naming_model, startup.model].filter(Boolean),
+  let workflowNamingModel;
+  try {
+    const raw = await readFile(process.env.WORKFLOW_MODELS_FILE || join(agentDir, "workflow-models.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.slots?.["naming.task_launcher"]?.model === "string") {
+      workflowNamingModel = parsed.slots["naming.task_launcher"].model;
+    }
+  } catch { /* missing or unreadable registry falls back to startup model */ }
+  const namer = createNamer(runtime, models, [config.naming_model, workflowNamingModel, startup.model].filter(Boolean),
     defaults.enabledModels.length ? cycleModels.map((choice) => choice.model) : []);
   const renderer = new modules.tui.TuiMainScreen(new modules.tui.ProcessTerminal());
   const launch = new TaskLaunch({ repo, stateDir: stateDir(), rpc, summarize: namer.summarize, trust, templates });

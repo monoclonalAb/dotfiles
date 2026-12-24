@@ -81,6 +81,13 @@ function fold(entry, status, focused, seq) {
     Object.assign(entry, { status, unread: true, raised: "blocked" });
     return;
   }
+  if (status === "error") {
+    // An errored turn (e.g. an offline/API failure) raises Needs you once, like
+    // `done`, and clears once focused — unlike a live `blocked` dialog.
+    if (entry.status !== "error" || entry.worked) Object.assign(entry, { unread: true, raised: "blocked" });
+    entry.status = status;
+    return;
+  }
   if (status === "done") {
     // Only a new finish: the app keeps reporting a done you already looked at
     // as done while its window is in the background.
@@ -123,20 +130,28 @@ export function setKept(entry, keep, status, seq, created = null) {
 export function bucket(status, entry) {
   if (entry?.kept === true) return "saved";
   if (status === "blocked") return "blocked";
-  if ((status === "done" || status === "idle") && entry?.unread === true) return entry.raised ?? "done";
+  if ((status === "done" || status === "idle" || status === "error") && entry?.unread === true) return entry.raised ?? "done";
   return null;
 }
 
 // A fan-out worker's bucket. `state`: what its status file names, null if
 // nothing; undefined: not a worker. Saved and blocked stay; needs-you or
-// blocked in its file counts as blocked; a finished turn is its coordinator's
-// to read, not To review.
+// blocked in its file counts as blocked while unread (`done`) or still working
+// on other parts, and clears once you have read an idle/finished turn; a
+// finished turn is its coordinator's to read, not To review.
 export const FANOUT = "spaces-tree.fanout";
-export function fanBucket(b, state) {
+export function fanBucket(b, state, status) {
   if (state === undefined || b === "saved" || b === "blocked") return b;
-  if (state === "needs-you" || state === "blocked") return "blocked";
+  if ((state === "needs-you" || state === "blocked") && (b === "done" || status === "working")) return "blocked";
   return b === "done" ? null : b;
 }
+
+// herdr-app maps a terminal's `error` status (a failed turn) onto `blocked` on
+// agents(). Recover `"error"` from the terminal so reading it clears Needs you,
+// while a real `blocked` dialog stays until answered.
+export const effectiveStatus = (agent, terminal) => (
+  terminal?.status === "error" || terminal?.status?.state === "error" ? "error" : agent.status
+);
 
 // What the tree and pane headers show: blocked, review, saved, working or idle.
 export function dot(status, attention) {
@@ -203,6 +218,7 @@ export function sharedBucket(status, m) {
   if (isSaved(status, m)) return "saved";
   if (m.read === null) return undefined;
   if (status === "blocked") return "blocked";
+  if (status === "error") return m.turn > m.read ? "blocked" : null;
   return (status === "done" || status === "idle") && m.turn > m.read ? "done" : null;
 }
 
@@ -354,16 +370,17 @@ export default class NextAgent extends View {
     let seeded = false;
     for (const a of list) {
       const t = byAddress.get(a.address);
+      const status = effectiveStatus(a, t);
       const created = t?.created_ms ?? null;
       const before = this.ledger[a.address];
-      const entry = observe(before, a.status, a.focused, a.seq, created);
+      const entry = observe(before, status, a.focused, a.seq, created);
       ledger[a.address] = entry;
       let m = this.marks(a.address, t);
       let want = (this.quiet.get(a.address) ?? 0) > now ? null : readLabels(m, a.focused && onScreen);
       if (this.seed.has(a.address) && m.turn !== null) {
         // Only the conversation the ledger knew, not a new one at a reused address.
         const same = before && (before.created == null || created == null || before.created === created);
-        if (!want && same && (this.quiet.get(a.address) ?? 0) <= now) want = seedLabels(a.status, m, entry);
+        if (!want && same && (this.quiet.get(a.address) ?? 0) <= now) want = seedLabels(status, m, entry);
         this.seed.delete(a.address);
         seeded = true;
       }
@@ -371,9 +388,9 @@ export default class NextAgent extends View {
         this.label(a.address, want);
         m = this.marks(a.address, t);
       }
-      const fromLabels = sharedBucket(a.status, m);
-      buckets[a.address] = fanBucket(fromLabels === undefined ? bucket(a.status, entry) : fromLabels, fan[a.address]);
-      dots[a.address] = dot(a.status, buckets[a.address]);
+      const fromLabels = sharedBucket(status, m);
+      buckets[a.address] = fanBucket(fromLabels === undefined ? bucket(status, entry) : fromLabels, fan[a.address], status);
+      dots[a.address] = dot(status, buckets[a.address]);
     }
     // Keep entries of terminals that are only briefly missing (a restart lists
     // nothing at first); drop those whose terminal has ended.
@@ -403,8 +420,9 @@ export default class NextAgent extends View {
     const byTerminal = new Map(terminals().map((x) => [x.address, x]));
     for (const a of list.filter((x) => addresses.includes(x.address))) {
       const t = byTerminal.get(a.address);
-      this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, a.status, a.seq, t?.created_ms ?? null) };
-      const labels = savedLabels(a.status, this.marks(a.address, t), keep);
+      const status = effectiveStatus(a, t);
+      this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, status, a.seq, t?.created_ms ?? null) };
+      const labels = savedLabels(status, this.marks(a.address, t), keep);
       if (labels) this.label(a.address, labels);
     }
     localStorage.setItem("ledger", JSON.stringify(this.ledger));
@@ -451,11 +469,12 @@ export default class NextAgent extends View {
       const a = list.find((x) => x.address === f?.terminal);
       if (!a) return notify({ title: "Not an agent conversation", level: "info", timeout: 2500 });
       const t = terminals().find((x) => x.address === a.address);
+      const status = effectiveStatus(a, t);
       const created = t?.created_ms ?? null;
       const keep = buckets[a.address] !== "saved";
-      this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, a.status, a.seq, created) };
+      this.ledger = { ...this.ledger, [a.address]: setKept(this.ledger[a.address], keep, status, a.seq, created) };
       localStorage.setItem("ledger", JSON.stringify(this.ledger));
-      const labels = savedLabels(a.status, this.marks(a.address, t), keep);
+      const labels = savedLabels(status, this.marks(a.address, t), keep);
       if (labels) this.label(a.address, labels);
       this.sync();
       notify({ title: keep ? "Saved until you reply" : "Removed from Saved", level: "info", timeout: 2000 });

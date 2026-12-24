@@ -98,10 +98,29 @@ MAX_FILES = 500  # files listed: Review mode's Files view draws each one
 SAYS = re.compile(r"^(old mode|new mode|new file mode|deleted file mode|similarity index|rename from|rename to|copy from|copy to|Binary files) ")
 TOO_LARGE = 20000  # changed lines past which a file's diff is not shown
 TIMEOUT = 600
-# The tour: its model unless --model names another (Review mode's Tour model
-# setting), and what of the pull request its prompt holds.
-TOUR_MODEL = "openai-codex/gpt-6.2-sol"
-MODEL = re.compile(r"^[\w.-]+/[\w.-]+$")
+# The tour: its model comes from workflow-models.json (slot `review.tour`)
+# unless --model names another, and what of the pull request its prompt holds.
+MODEL = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w.-]+)*$")
+
+
+def workflow_tour_model(env=None):
+    source = env if env is not None else os.environ
+    override = source.get("WORKFLOW_MODELS_FILE")
+    candidates = [Path(override)] if override else [
+        Path(source.get("HOME", str(Path.home()))) / ".pi" / "agent" / "workflow-models.json",
+        Path(__file__).resolve().parents[1] / "pi" / "workflow-models.json",
+    ]
+    for path in candidates:
+        if not path.exists():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        model = data.get("slots", {}).get("review.tour", {}).get("model")
+        if isinstance(model, str) and MODEL.match(model):
+            return model
+    raise AnalyseError("missing 'review.tour' slot in workflow-models.json")
+
+
+TOUR_MODEL = workflow_tour_model()
 TOUR_THINKING = "high"
 TOUR_TIMEOUT = 300
 TOUR_VERSION = 2  # change it when the prompt changes, so tours are made again
@@ -1041,7 +1060,7 @@ def main(argv=None):
     guide = commands.add_parser("tour", help="an overview and a guided tour of a snapshot, by an agent")
     guide.add_argument("link")
     guide.add_argument("snapshot")
-    guide.add_argument("--model", default=TOUR_MODEL, help=f"Pi's provider/id (default {TOUR_MODEL})")
+    guide.add_argument("--model", default=None, help="Pi's provider/id (default: review.tour in workflow-models.json)")
     guide.add_argument("--timeout", type=int, default=TOUR_TIMEOUT, help=argparse.SUPPRESS)
     said = commands.add_parser("threads", help="the pull request's review threads, placed on a snapshot")
     said.add_argument("link")
@@ -1074,7 +1093,7 @@ def main(argv=None):
         elif args.command == "threads":
             answer = threads(args.link, args.snapshot, env)
         elif args.command == "tour":
-            answer = tour(args.link, args.snapshot, args.model, env, max(1, args.timeout))
+            answer = tour(args.link, args.snapshot, args.model or workflow_tour_model(env), env, max(1, args.timeout))
         else:
             answer = diff(args.link, args.snapshot, args.path, max(0, args.start), max(1, min(args.lines, PIECE)), env)
     except (AnalyseError, KeyError, ValueError) as error:

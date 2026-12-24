@@ -19,7 +19,7 @@ Its own manual is `~/.config/herdr-app/AGENTS.md`, rewritten on every start.
 | [`herdr-app/layouts/eric.json`](../herdr-app/layouts/eric.json) | The window: a copy of the shipped `main` layout with the Spaces tree as a drawer on the right edge (a `floating` block), one right-hand panel that pins the Spaces tree or shows Files, a tab bar without buttons, a status bar that hosts the mods below, attention pane headers and a 2 px focus border |
 | [`herdr-app/layouts/review.json`](../herdr-app/layouts/review.json) | [Review mode](#review-mode): a top bar like the tab bar and three cards (the sidebar's on either side, a pane's in the middle), one Review mode mod each |
 | [`herdr-app/themes/`](../herdr-app/themes/) | Catppuccin Latte, Frappé, Macchiato and Mocha, from the same palettes as Alacritty and Neovim |
-| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons, plus right-side attention labels while the sidebar is hidden), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `spaces-menu` (the sidebar's menu and dialog for [several picked rows](#several-spaces-or-conversations-at-once)), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume` (status bar), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
+| [`herdr-app/mods/`](../herdr-app/mods/) | `tab-bar` (the app's own tab bar without its `+`, Files and Changes buttons, plus right-side attention labels while the sidebar is hidden), `spaces-tree` (the sidebar: the drawer, and the right-hand panel's sidebar view), `spaces-menu` (the sidebar's menu and dialog for [several picked rows](#several-spaces-or-conversations-at-once)), `next-agent`, `spaces-env`, `popups`, `pane-keys`, `theme-keys`, `pi-resume`, `nvim-links` (status bar; opens Cmd-clicked local file links in Neovim, reusing an existing Neovim pane in the same Space or splitting right/down—or a new tab if too cramped—based on the clicked pane's size), `attention-pane` (pane headers), `conversation-picker` (a popup), `mission-control` (a dialog), `toast-filter` ([notifications](#notifications)), `worktree-dialog` ([removing a worktree](#removing-a-worktree): a dialog, and a status bar copy), `review-nav`, `review-page`, `review-side` ([Review mode](#review-mode)) |
 | [`lib/herdr-app-mods/`](../lib/herdr-app-mods/) | Tests for the mods' rules, with the app's modules stubbed |
 | [`bin/herdr-import`](../bin/herdr-import) | Rebuilds the terminal Herdr session in the app |
 
@@ -54,13 +54,14 @@ stay out of the repository. Two consequences:
    load it with stand-ins for `gpui-kit`, `gpui-base` and `herdr`. Linking whole
    mod folders is no fix: the app writes an 800 KB `gpui-kit.d.ts` and a
    `jsconfig.json` into every mod folder.
-3. Images (`svg()`, `image()`, a layout's `preview`) load the same way, so they
-   cannot be links either. `spaces-tree` keeps its pull-request icons and the
-   `eric` layout's Settings preview as text in `main.js` and writes them as hidden
-   files in its own folder (`.pr-*.svg`, `.layout-preview.svg`) when it starts;
-   `review-nav` and `review-page` do the same with their `.pr-*.svg`;
-   hidden files do not reload the mod. JSON files (layouts, themes, keys) are
-   fine as links.
+3. Images (`svg()`, `image()`, a layout's `preview`) and terminal link handlers
+   (`link.js`) load the same way, so they cannot be links either. `spaces-tree`
+   keeps its pull-request icons and the `eric` layout's Settings preview as text
+   in `main.js` and writes them as hidden files in its own folder (`.pr-*.svg`,
+   `.layout-preview.svg`) when it starts; `review-nav` and `review-page` do the
+   same with their `.pr-*.svg`; `nvim-links` writes its `link.js` from `main.js`
+   whenever its text changes; hidden files do not reload the mod. JSON files
+   (layouts, themes, keys) are fine as links.
 
 Check a mod after any edit: `herdr-app check ~/.config/herdr-app/mods/<name>`.
 Check the linked folder, never the repository's: `check` writes the app's
@@ -394,7 +395,8 @@ front of it. Both computers need this version of the mod. A conversation no
 app has labelled yet keeps each app's own dot.
 
 Pi conversations are named by the `herdr-task-summary` extension (a 2–6 word
-title). Other agents show their own title, else their tab or program name.
+title, saved under `~/.local/state/pi/herdr-task-summary/` so reopening one asks
+for nothing new). Other agents show their own title, else their tab or program name.
 For a recap, read the latest reply or ask the agent directly. The extension
 only generates titles, not conversation summaries. Run `/reload` in idle Pi
 sessions after updating the extension; new sessions use the updated code.
@@ -1028,14 +1030,12 @@ make it less see-through, raise those alpha suffixes; `ff` is solid. The app
 re-reads a theme file when its theme changes or when it starts. `herdr-app shot`
 draws the app without the desktop, so it cannot show this effect.
 
-The terminal font is Maple Mono NF, set by `font` in
-[`layouts/eric.json`](../herdr-app/layouts/eric.json) and installed by the
-[`Brewfile`](../Brewfile), for its handwriting-style italics (Neovim comments,
-Pi's "Thinking"). The app takes one font for everything, so the italics can't
-come from a second family. Without the font installed, the app falls back to
+The terminal font is Paper Mono, set by `font` in
+[`layouts/eric.json`](../herdr-app/layouts/eric.json) and
+[`layouts/review.json`](../herdr-app/layouts/review.json) and installed by the
+[`Brewfile`](../Brewfile). Without the font installed, the app falls back to
 JetBrains Mono. The mods use `ui_font`, Nunito (same file, also in the
-Brewfile), a rounded font that sits well next to Maple Mono.
-A newly installed font shows after the app restarts.
+Brewfile). A newly installed font shows after the app restarts.
 
 The sidebar is the exception: it uses SF Pro Rounded at medium weight, with
 Space names and headings semibold, and its grey text one step darker than the
