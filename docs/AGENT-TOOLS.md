@@ -551,7 +551,7 @@ Prerequisites and alternatives: the [OMP tooling catalogue](../omp/TOOLING.md).
 | Databases | `read` handles SQLite directly | Postgres MCP Pro · Supabase | — |
 | Notebooks | `eval` (persistent py/js kernels) | Jupyter MCP (Datalayer) | built-in |
 | Observability | — | Sentry · Grafana · Datadog | — |
-| Issue tracker / docs | — | Linear · Atlassian Rovo · Notion | linear (habithealth-de01) |
+| Issue tracker / docs | — | Linear · Atlassian Rovo · Notion | linear (one work repository) |
 | Cloud investigation / infra | — | gcloud · GCP Observability · Vercel · Netlify · Railway · Fly · Cloudflare · Terraform · Kubernetes | gcloud + gcp-observability (global, read-only) |
 | Design / payments | — | Figma Dev Mode · Stripe | — |
 | LLM-app evals & tracing | — | Promptfoo (CLI) · Langfuse · Braintrust · LangSmith · Arize Phoenix · Opik | — |

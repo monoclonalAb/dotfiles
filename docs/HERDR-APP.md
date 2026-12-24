@@ -499,7 +499,7 @@ Closing the Space you are in leaves you at the same place in the sidebar: in
 the row that moves up into its place, or the row above when it was the last.
 The app alone shows the next Space in its own list, which can be far away: that
 list has this Mac's Spaces first, then the other Mac's, whatever their
-environment. Example, a sidebar of `ckc-de04` and its worktrees `fix-a`, `fix-b`
+environment. Example, a sidebar of `acme-de01` and its worktrees `fix-a`, `fix-b`
 and `fix-c`:
 
 1. 10:00: you are in `fix-b`. `C-a C-g` removes its worktree.
@@ -647,7 +647,7 @@ of the Space you work in. Example:
 
 1. 10:00: you press `C-a R`. A popup asks for a pull request link; you paste
    one (`Cmd+V`) and press `Enter`.
-2. A Space named after the pull request (`#163 Disable BWOF drafts`) opens in
+2. A Space named after the pull request (`#163 Disable reminder drafts`) opens in
    your clone of that repository, running Pi on `/rho audit <link>`, in Work
    for a work repository even while you are in Personal. You stay where you
    are. The popup says where it went (`under Reviews in Work`) and closes
@@ -682,9 +682,9 @@ of the Space you work in. Example:
 
 `C-a C-g` removes the worktree the Space is in, after asking. Example:
 
-1. 14:00: in the Space `fix uptick images`, you press `C-a C-g`. The dialog
+1. 14:00: in the Space `fix report images`, you press `C-a C-g`. The dialog
    says it closes the Space and deletes
-   `~/.herdr/worktrees/ckc-de04/fix-uptick-images` and that the branch stays,
+   `~/.herdr/worktrees/acme-de01/fix-report-images` and that the branch stays,
    and warns if anything in it is uncommitted.
 2. 14:00:05: you press `Enter`. The dialog and the Space close at once.
 3. About two seconds later the folder is gone. Nothing shows unless that fails;

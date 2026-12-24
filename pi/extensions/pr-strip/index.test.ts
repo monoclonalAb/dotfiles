@@ -575,7 +575,7 @@ describe("registerPrStrip lifecycle", () => {
   // Several conversations share one checkout; one of them switches it to a
   // branch and opens #373. The others must not take #373 as their own.
   describe("a checkout shared with other conversations", () => {
-    const pr373 = JSON.stringify({ state: "OPEN", isDraft: true, title: "Retry BWoFs", url: "https://github.com/acme/web/pull/373" });
+    const pr373 = JSON.stringify({ state: "OPEN", isDraft: true, title: "Retry reminders", url: "https://github.com/acme/web/pull/373" });
     function sharedHarness(branch: SessionEntryLike[] = [], { prOpen = () => true } = {}) {
       let clock = 10_000;
       const labels: string[] = [];
@@ -584,8 +584,8 @@ describe("registerPrStrip lifecycle", () => {
           labels.push(args[2]!);
           return { code: 0, stdout: "", stderr: "" };
         }
-        if (cmd === "git") return { code: 0, stdout: "fix/retry-bwof\n", stderr: "" };
-        if (args[2] === "--json" && !prOpen()) return { code: 1, stdout: "", stderr: 'no pull requests found for branch "fix/retry-bwof"' };
+        if (cmd === "git") return { code: 0, stdout: "fix/retry-reminders\n", stderr: "" };
+        if (args[2] === "--json" && !prOpen()) return { code: 1, stdout: "", stderr: 'no pull requests found for branch "fix/retry-reminders"' };
         return { code: 0, stdout: pr373, stderr: "" };
       }, branch, { HC_TERMINAL_ID: "t7", HC_BIN_PATH: "/opt/hc" }, { now: () => clock, tickMs: 5 });
       const bash = async (id: string, command: string) => {
@@ -622,7 +622,7 @@ describe("registerPrStrip lifecycle", () => {
       await h.bash("t1", "git push -u origin HEAD");
       expect(h.renderLine()).toBe(" PRs  #373 draft");
       expect(h.appended.map((e) => e.data)).toEqual([
-        { action: "branch", branch: "fix/retry-bwof" },
+        { action: "branch", branch: "fix/retry-reminders" },
         { action: "add", url: "https://github.com/acme/web/pull/373" },
       ]);
       h.handlers.get("session_shutdown")?.();
@@ -647,7 +647,7 @@ describe("registerPrStrip lifecycle", () => {
       h.handlers.get("session_start")?.({}, h.ctx);
       await settle();
       const label = h.labels.at(-1)!.slice(LABEL_KEY.length + 1);
-      expect(JSON.parse(label)).toEqual([{ repo: "acme/web", number: 373, state: "draft", title: "Retry BWoFs", current: true }]);
+      expect(JSON.parse(label)).toEqual([{ repo: "acme/web", number: 373, state: "draft", title: "Retry reminders", current: true }]);
       expect(h.appended).toEqual([]);
       h.handlers.get("session_shutdown")?.();
     });
@@ -666,14 +666,14 @@ describe("registerPrStrip lifecycle", () => {
         return { code: 0, stdout: pr373, stderr: "" };
       });
       h.handlers.get("session_start")?.({}, h.ctx);
-      branch = "fix/retry-bwof";
-      h.handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash", args: { command: "git switch -c fix/retry-bwof" } }, h.ctx);
+      branch = "fix/retry-reminders";
+      h.handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash", args: { command: "git switch -c fix/retry-reminders" } }, h.ctx);
       h.handlers.get("tool_execution_end")?.({ toolCallId: "t1", toolName: "bash", isError: false, result: { content: [] } }, h.ctx);
       release();
       await settle();
       expect(gitCalls).toBe(2);
       expect(h.renderLine()).toBe(" PRs  #373 draft");
-      expect(h.appended[0]?.data).toEqual({ action: "branch", branch: "fix/retry-bwof" });
+      expect(h.appended[0]?.data).toEqual({ action: "branch", branch: "fix/retry-reminders" });
       h.handlers.get("session_shutdown")?.();
     });
   });

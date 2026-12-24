@@ -393,7 +393,7 @@ test("a long folder shortens only as far as it must to keep the model beside it"
   const Footer = footerClass();
   installFooterLayout(Footer, () => ansiTheme);
   // A Herdr worktree: its folder is the branch name, slashes as dashes.
-  const worktree = ".herdr/worktrees/raywhite-crm-migration/task-audit-contact-merging-across-property-addresses";
+  const worktree = ".herdr/worktrees/acmeshop-crm-migration/task-audit-contact-merging-across-property-addresses";
   const branch = "task/audit-contact-merging-across-property-addresses";
   const footer = footerFixture(Footer, undefined, join(process.env.HOME!, worktree), claude, branch);
   const full = `~/${worktree} (${branch})`;
@@ -402,25 +402,25 @@ test("a long folder shortens only as far as it must to keep the model beside it"
   // One column short of the full line: only the leftmost parent folder shortens.
   const tight = full.length + 2 + model.length - 1;
   expect(plainLines(footer.render(tight))[0]).toBe(
-    `~/.h/worktrees/raywhite-crm-migration/task-audit-contact-merging-across-property-addresses (${branch})`
+    `~/.h/worktrees/acmeshop-crm-migration/task-audit-contact-merging-across-property-addresses (${branch})`
       + " ".repeat(5) + model,
   );
   // 80 columns: every parent shortens, then the last folder and the branch lose their middles.
   const at80 = plainLines(footer.render(80));
   expect(at80).toHaveLength(2);
-  expect(at80[0]).toMatch(/^~\/\.h\/w\/r\/task-audit\S*…\S*addresses \(task\/audit\S*…\S*addresses\) +claude-opus-4-5 • high$/);
+  expect(at80[0]).toMatch(/^~\/\.h\/w\/a\/task-audit\S*…\S*addresses \(task\/audit\S*…\S*addresses\) +claude-opus-4-5 • high$/);
   // Too narrow for the model beside it: it moves down (with its provider, which fits there), and
   // the folder is shortened, not cut off.
   const at40 = plainLines(footer.render(40));
   expect(at40.slice(0, 2)).toEqual([
-    expect.stringMatching(/^~\/\.h\/w\/r\/task-\S*…\S*sses \(task\S*…\S*sses\)$/),
+    expect.stringMatching(/^~\/\.h\/w\/a\/task-\S*…\S*sses \(task\S*…\S*sses\)$/),
     expect.stringMatching(/^ +\(anthropic\) claude-opus-4-5 • high$/),
   ]);
   for (const width of [8, 20, 40, 80, tight, 200]) {
     expect(footer.render(width).every((line: string) => visibleWidth(line) <= width)).toBe(true);
   }
   // Colours stay on the shortened folder and branch.
-  expect(footer.render(80)[0]).toContain(colourStart("syntaxVariable") + "~/.h/w/r/task-audit");
+  expect(footer.render(80)[0]).toContain(colourStart("syntaxVariable") + "~/.h/w/a/task-audit");
   expect(footer.render(80)[0]).toContain(colourStart("success") + "task/audit");
 });
 
