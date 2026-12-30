@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  abortable, createQuotaReader, MAX_CACHE_AGE_MS, OFFLINE_RETRY_MS, parseClaude, parseCodex, POLL_MS, QuotaError, retryAfterMs,
+  abortable, createQuotaReader, MAX_CACHE_AGE_MS, OFFLINE_RETRY_MS, parseClaude, parseCodex, parseGeminiUltra, POLL_MS, QuotaError, retryAfterMs,
   type Fetch, type Registry,
 } from "./quota.ts";
 
@@ -23,9 +23,17 @@ export const claudeFixture = () => ({
   five_hour: { utilization: 0, resets_at: null },
   seven_day: { utilization: 14, resets_at: "2026-09-15T00:00:00Z" },
 });
+export const geminiFixture = () => ({
+  remainingPercentage: 92,
+  resetTime: "2027-01-01T08:00:00Z",
+});
 function registry(token = codexToken, base?: string): Registry {
   return {
-    getProvider: (provider) => ({ baseUrl: base ?? (provider === "anthropic" ? "https://api.anthropic.com" : "https://chatgpt.com/backend-api") }) as never,
+    getProvider: (provider) => ({
+      baseUrl: base ?? (provider === "anthropic" ? "https://api.anthropic.com"
+        : provider === "google-ai-ultra" ? "https://generativelanguage.googleapis.com/v1beta"
+        : "https://chatgpt.com/backend-api"),
+    }) as never,
     getProviderAuth: async () => ({ auth: { apiKey: token } }),
   };
 }
@@ -65,14 +73,27 @@ describe("quota normalization", () => {
     });
   });
 
+  test("Gemini Ultra converts remainingPercentage to monthly usedPercent and omits per-model shares", () => {
+    expect(parseGeminiUltra({ ...geminiFixture(), modelUsages: [{ model: "gemini-4-neon", share: 100 }] })).toEqual({
+      monthly: { usedPercent: 8, resetsAt: Date.parse("2027-01-01T08:00:00Z") },
+    });
+    expect(parseGeminiUltra({ remainingPercentage: 100 })).toEqual({ monthly: { usedPercent: 0 } });
+    expect(parseGeminiUltra({ remainingPercentage: 0 })).toEqual({ monthly: { usedPercent: 100 } });
+    expect(parseGeminiUltra({ remainingPercentage: 99.7 })).toEqual({ monthly: { usedPercent: 0.3 } });
+    expect(parseGeminiUltra({ remainingPercentage: null })).toEqual({});
+    expect(parseGeminiUltra({ remainingPercentage: 92, resetTime: "nonsense" })).toEqual({ monthly: { usedPercent: 8 } });
+  });
+
   test.each([-1, 101, Infinity, NaN, "25", false])("invalid percentages cannot become healthy usage: %s", (percent) => {
     expect(() => parseCodex({ rate_limit: { primary_window: window(18000, percent) } })).toThrow(QuotaError);
     expect(() => parseClaude({ five_hour: { utilization: percent } })).toThrow(QuotaError);
+    expect(() => parseGeminiUltra({ remainingPercentage: percent })).toThrow(QuotaError);
   });
 
   test.each([null, [], "bad", {}, { error: "not authenticated" }].map((value) => [value]))("invalid envelopes fail visibly: %s", (data) => {
     expect(() => parseCodex(data)).toThrow(QuotaError);
     expect(() => parseClaude(data)).toThrow(QuotaError);
+    expect(() => parseGeminiUltra(data)).toThrow(QuotaError);
   });
 
   test("invalid reset metadata does not erase known percentages", () => {
@@ -84,19 +105,29 @@ describe("quota transport and credential boundary", () => {
   test("uses Pi auth and fixed GET endpoints with redirects disabled; no arbitrary auth headers forwarded", async () => {
     const calls: Array<[string, RequestInit]> = [];
     const reg = registry();
-    reg.getProviderAuth = async (provider) => ({ auth: {
-      apiKey: provider === "anthropic" ? "sk-ant-oat-test" : codexToken,
-      headers: { "Secret-Unrelated-Header": "must-not-forward" },
-    } });
+    reg.getProviderAuth = async (provider) => ({ auth: provider === "google-ai-ultra"
+      ? { headers: { Authorization: "Bearer ya29.test-token", "Secret-Unrelated-Header": "must-not-forward" } }
+      : {
+        apiKey: provider === "anthropic" ? "sk-ant-oat-test" : codexToken,
+        headers: { "Secret-Unrelated-Header": "must-not-forward" },
+      } });
     const read = createQuotaReader(reg, async (url, init) => {
       calls.push([url, init]);
-      return Response.json(url.includes("anthropic") ? claudeFixture() : codexFixture());
+      return Response.json(url.includes("anthropic") ? claudeFixture()
+        : url.includes("generativelanguage") ? geminiFixture()
+        : codexFixture());
     });
     expect((await read("openai-codex", signal())).weekly?.usedPercent).toBe(31);
     expect((await read("anthropic", signal())).weekly?.usedPercent).toBe(14);
-    expect(calls.map(([url]) => url)).toEqual(["https://chatgpt.com/backend-api/wham/usage", "https://api.anthropic.com/api/oauth/usage"]);
+    expect((await read("google-ai-ultra", signal())).monthly?.usedPercent).toBe(8);
+    expect(calls.map(([url]) => url)).toEqual([
+      "https://chatgpt.com/backend-api/wham/usage",
+      "https://api.anthropic.com/api/oauth/usage",
+      "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
+    ]);
     expect(calls[0]![1].headers).toEqual({ Authorization: `Bearer ${codexToken}`, Accept: "application/json", "ChatGPT-Account-Id": "test-account" });
     expect(calls[1]![1].headers).toEqual({ Authorization: "Bearer sk-ant-oat-test", Accept: "application/json", "anthropic-beta": "oauth-2025-04-20" });
+    expect(calls[2]![1].headers).toEqual({ Authorization: "Bearer ya29.test-token", Accept: "application/json" });
     for (const [, init] of calls) {
       expect(init.method).toBe("GET");
       expect(init.redirect).toBe("error");
@@ -109,6 +140,7 @@ describe("quota transport and credential boundary", () => {
     const neverFetch: Fetch = async () => { throw new Error("must not fetch"); };
     await expect(createQuotaReader(registry("sk-ant-api-key"), neverFetch)("anthropic", signal())).rejects.toMatchObject({ code: "oauth" });
     await expect(createQuotaReader(registry("not-a-jwt"), neverFetch)("openai-codex", signal())).rejects.toMatchObject({ code: "oauth" });
+    await expect(createQuotaReader(registry("AIzaSyApiKey"), neverFetch)("google-ai-ultra", signal())).rejects.toMatchObject({ code: "oauth" });
     const reg = registry(codexToken, "https://proxy.invalid");
     reg.getProviderAuth = async () => { throw new Error("must not resolve proxy auth"); };
     await expect(createQuotaReader(reg, neverFetch)("openai-codex", signal())).rejects.toMatchObject({ code: "unsupported" });

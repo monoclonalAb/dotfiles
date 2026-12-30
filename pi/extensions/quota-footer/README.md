@@ -1,16 +1,17 @@
 # Subscription quotas in Pi's footer
 
-Shows the **active** Codex and Claude accounts' usage in Pi's footer, and every saved
-account (including logins parked with [`/accounts`](../quota-router/README.md)) in
-`/usage`. No desktop app or daemon.
+Shows the **active** Codex, Claude and Google AI Ultra accounts' usage in Pi's footer,
+and every saved account (including logins parked with [`/accounts`](../quota-router/README.md))
+in `/usage`. No desktop app or daemon.
 
 ```text
-31% | 14% · 0%
+31% | 14% · 0% | 8%
 ```
 
-Percentages are **used**, not remaining. Codex (blue) is left of `|`, Claude
-(yellow) right; each shows weekly then five-hour usage. Unreported windows are
-omitted, `n/a` means neither was reported, and Spark/model-specific buckets are
+Percentages are **used**, not remaining. Codex (accent) is left, Claude (yellow)
+middle, and Gemini Ultra (blue) right; Codex and Claude show weekly then five-hour
+usage, and Gemini Ultra shows its pooled monthly allowance. Unreported windows are
+omitted, `n/a` means none was reported, and Spark/model-specific buckets are
 ignored. A trailing `*` marks a **stale** reading (15+ minutes old, a failed refresh,
 or an elapsed reset window). Other states: `…` loading, `wait Nm` backoff, `/login`,
 `OAuth needed`, `unsupported route`, `timeout`, `rate limited`, `unavailable`,
@@ -21,11 +22,12 @@ subscription is exhausted.
 
 ## Behaviour
 
-- Only interactive (TUI) sessions poll, and only for active accounts. Codex
-  refreshes every five minutes per process. Claude readings are shared across Pi
-  sessions on the same login and fetched by one process at a time, at most every
-  15 minutes; `Retry-After` is honoured (5–60 minutes). Readings expire after an hour.
-- An `offline` read is retried after a minute, by every session and for both
+- Only interactive (TUI) sessions poll, and only for active accounts. Codex and
+  Gemini Ultra refresh every five minutes per process. Claude readings are shared
+  across Pi sessions on the same login and fetched by one process at a time, at most
+  every 15 minutes; `Retry-After` is honoured (5–60 minutes). Readings expire after
+  an hour.
+- An `offline` read is retried after a minute, by every session and for all
   providers, rather than at the next poll or after Claude's 15-minute wait: the
   request never reached the provider.
 - `/usage` checks every saved account with resets, cache age and backoff. It is UI
@@ -40,8 +42,9 @@ private `ModelRuntime.getAuth()` on their parked key, so Pi refreshes their OAut
 tokens in place without activating them. Use Pi's `/login`: Claude Code or Codex CLI
 logins are not used, and API keys have no subscription quota.
 
-Only GETs to the fixed OpenAI/Anthropic usage endpoints are made (no redirects,
-bounded bodies, errors reduced to labels). Codex state stays in memory. Claude
+Only GETs to the fixed OpenAI/Anthropic/Google usage endpoints are made (no
+redirects, bounded bodies, errors reduced to labels). Codex and Gemini Ultra state
+stay in memory. Claude
 snapshots live in `~/.local/state/pi/quota-footer/<sha256-of-token>/` (mode 700,
 files 600) and contain only percentages, resets, timestamps and a failure code.
 Keying by token hash means a new login never reuses another login's numbers. A

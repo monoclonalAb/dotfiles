@@ -26,7 +26,7 @@ NPM = shutil.which("npm")
 assert NPM, "npm must already be installed"
 PACKAGE = Path(subprocess.check_output([NPM, "root", "-g"], text=True).strip()) / "@earendil-works/pi-coding-agent"
 ANSI = re.compile(rb"\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]")
-QUOTA_VALUES = "31% | 14% · 0%".encode()
+QUOTA_VALUES = "31% | 14% · 0% | 8%".encode()
 SUMMARY = "Context: AGENTS.md · Extensions: 1 · ctrl+o".encode()
 
 
@@ -86,9 +86,12 @@ export default function(pi) {{
       {{ provider: 'openai-codex', label: 'main', active: !work }},
       {{ provider: 'openai-codex', label: 'work', active: work }},
       {{ provider: 'anthropic', label: 'main', active: true }},
+      {{ provider: 'google-ai-ultra', label: 'main', active: true }},
     ],
     read: (account, signal, onCached) => account.provider === 'openai-codex'
       ? Promise.resolve({{ weekly: {{ usedPercent: account.label === 'work' ? 7 : 31 }} }})
+      : account.provider === 'google-ai-ultra'
+      ? Promise.resolve({{ monthly: {{ usedPercent: 8 }} }})
       : reader(account.provider, signal, onCached),
   }};
   registerQuotaFooter(pi, {{ now, source }});
@@ -119,17 +122,17 @@ export default function(pi) {{
                 if select.select([master], [], [], 0.1)[0]:
                     output.extend(os.read(master, 65536))
 
-        def resize(columns):
+        def resize(columns, expected=QUOTA_VALUES):
             start = len(output)
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
             os.kill(child.pid, signal.SIGWINCH)
-            wait_for(QUOTA_VALUES, start)
+            wait_for(expected, start)
 
         try:
             wait_for(QUOTA_VALUES)
             wait_for(SUMMARY)
             startup = ANSI.sub(b"", bytes(output))
-            for unwanted in (b"escape interrupt", b"Press ctrl+o", b"Pi can explain", b"[Context]", b"Codex", b"Claude"):
+            for unwanted in (b"escape interrupt", b"Press ctrl+o", b"Pi can explain", b"[Context]", b"Codex", b"Claude", b"Gemini"):
                 assert unwanted not in startup, f"Unexpected startup fluff {unwanted!r}: {startup[-3000:]!r}"
             # Pi draws the context share dim; compact-ui makes it bold in a colour.
             assert b"\x1b[1m0.0%\x1b[22m" in bytes(output), "compact-ui must colour the footer's usage line"
@@ -152,17 +155,17 @@ export default function(pi) {{
             wait_for(b"Account quota used", start)
             wait_for(b"Codex / main (active): wk:31%", start)
             wait_for(b"Codex / work (parked): wk:7%", start)
-            wait_for(QUOTA_VALUES + b"*", start)
+            wait_for("31% | 14% · 0%* | 8%".encode(), start)
             wait_for(b"Shared cache", start)
             wait_for(b"Refresh: rate limited", start)
             start = len(output)
             os.write(master, b"/reload\r")
-            wait_for(QUOTA_VALUES + b"*", start)
-            resize(100)
+            wait_for("31% | 14% · 0%* | 8%".encode(), start)
+            resize(100, "31% | 14% · 0%* | 8%".encode())
             assert requests.read_text() == "GET\nGET\n", "Reload/backoff must reuse the shared snapshot without another quota GET"
             start = len(output)
             os.write(master, b"/quota-test-switch\r")
-            wait_for("7% | 14% · 0%*".encode(), start)
+            wait_for("7% | 14% · 0%* | 8%".encode(), start)
             start = len(output)
             os.write(master, b"/usage\r")
             wait_for(b"Codex / main (parked): wk:31%", start)

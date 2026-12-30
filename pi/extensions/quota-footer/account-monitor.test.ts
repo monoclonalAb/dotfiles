@@ -23,6 +23,7 @@ function fixture(read?: AccountSource["read"], accountCheckMs = 100_000) {
     { provider: "openai-codex", label: "work", active: false },
     { provider: "anthropic", label: "main", active: true },
     { provider: "anthropic", label: "other", active: false },
+    { provider: "google-ai-ultra", label: "main", active: true },
   ];
   let clock = 1_000_000;
   const calls: string[] = [];
@@ -30,7 +31,10 @@ function fixture(read?: AccountSource["read"], accountCheckMs = 100_000) {
     list: async () => accounts.map((account) => ({ ...account })),
     read: async (account, signal, cached) => {
       calls.push(`${account.provider}/${account.label}`);
-      return read ? read(account, signal, cached) : { weekly: { usedPercent: account.label === "main" ? 100 : 12 }, fiveHour: { usedPercent: 0 } };
+      if (read) return read(account, signal, cached);
+      return account.provider === "google-ai-ultra"
+        ? { monthly: { usedPercent: 8 } }
+        : { weekly: { usedPercent: account.label === "main" ? 100 : 12 }, fiveHour: { usedPercent: 0 } };
     },
   };
   const publications: string[] = [];
@@ -53,13 +57,14 @@ test("discovery is inert; poll active accounts only, /usage shows every account 
   const f = fixture();
   expect(f.calls).toEqual([]);
   f.monitor.start();
-  await until(() => f.publications.at(-1) === "100% · 0% | 100% · 0%");
-  expect(f.calls.sort()).toEqual(["anthropic/main", "openai-codex/main"]);
+  await until(() => f.publications.at(-1) === "100% · 0% | 100% · 0% | 8%");
+  expect(f.calls.sort()).toEqual(["anthropic/main", "google-ai-ultra/main", "openai-codex/main"]);
   await f.monitor.refresh();
   const text = f.monitor.details();
   for (const heading of ["Codex / main (active): wk:100% 5h:0", "Codex / work (parked): wk:12% 5h:0",
-    "Claude / main (active): wk:100% 5h:0", "Claude / other (parked): wk:12% 5h:0"]) expect(text).toContain(heading);
-  expect(statusText(f.monitor.snapshot())).toBe("100% · 0% | 100% · 0%");
+    "Claude / main (active): wk:100% 5h:0", "Claude / other (parked): wk:12% 5h:0",
+    "Gemini / main (active): mo:8% used"]) expect(text).toContain(heading);
+  expect(statusText(f.monitor.snapshot())).toBe("100% · 0% | 100% · 0% | 8%");
   expect(text).not.toMatch(/112%/);
 });
 
@@ -78,7 +83,7 @@ test("one parked account's error/backoff never masks another account and manual 
   expect(f.monitor.details()).toContain("Codex / work (parked): wk:12% 5h:- used");
   expect(f.monitor.details()).not.toMatch(/SECRET|email@/);
   f.switchToWork();
-  await until(() => f.publications.at(-1) === "12% | 12%");
+  await until(() => f.publications.at(-1) === "12% | 12% | 12%");
   expect(f.monitor.details()).toContain("Codex / work (active)");
   expect(f.monitor.details()).toContain("Codex / main (parked)");
 });
@@ -90,24 +95,24 @@ test("switch while an old account request is pending never publishes its late re
   f.monitor.start();
   await until(() => f.calls.includes("openai-codex/main"));
   f.switchToWork();
-  await until(() => f.publications.at(-1) === "12% | 12%");
+  await until(() => f.publications.at(-1) === "12% | 12% | 12%");
   const index = f.publications.length;
   pending.resolve({ weekly: { usedPercent: 99 } });
   await sleep(20);
   expect(f.publications.slice(index).every((text) => !text.includes("99%"))).toBe(true);
-  expect(statusText(f.monitor.snapshot())).toBe("12% | 12%");
+  expect(statusText(f.monitor.snapshot())).toBe("12% | 12% | 12%");
 });
 
 test("metadata polling notices another session's switch without querying parked quotas", async () => {
   const f = fixture(undefined, 10);
   f.monitor.start();
-  await until(() => f.publications.at(-1) === "100% · 0% | 100% · 0%");
+  await until(() => f.publications.at(-1) === "100% · 0% | 100% · 0% | 8%");
   f.switchToWork(false);
-  await until(() => f.publications.at(-1) === "12% · 0% | 100% · 0%");
+  await until(() => f.publications.at(-1) === "12% · 0% | 100% · 0% | 8%");
   await sleep(30);
-  expect(f.calls.sort()).toEqual(["anthropic/main", "openai-codex/main", "openai-codex/work"]);
+  expect(f.calls.sort()).toEqual(["anthropic/main", "google-ai-ultra/main", "openai-codex/main", "openai-codex/work"]);
   f.tick();
-  await until(() => f.calls.length === 5);
+  await until(() => f.calls.length === 7);
   expect(f.calls).not.toContain("anthropic/other");
 });
 
@@ -119,12 +124,12 @@ test("an offline read retries after a minute; an unavailable one waits for the n
   }, 10);
   const reads = (id: string) => f.calls.filter((call) => call === id).length;
   f.monitor.start();
-  await until(() => f.publications.at(-1) === "12% | offline");
+  await until(() => f.publications.at(-1) === "12% | offline | 12%");
   await sleep(30);
   expect(reads("anthropic/main")).toBe(1);
   failure = new QuotaError("response");
   f.advance(OFFLINE_RETRY_MS);
-  await until(() => f.publications.at(-1) === "12% | unavailable");
+  await until(() => f.publications.at(-1) === "12% | unavailable | 12%");
   expect(reads("anthropic/main")).toBe(2);
   f.advance(OFFLINE_RETRY_MS);
   await sleep(30);
@@ -200,7 +205,7 @@ test("extension command is UI-only, router notifications update it and reload un
   expect(notices[0]).toContain("Codex / work (parked)");
   f.switchToWork(false);
   subscribers.get(ACCOUNTS_CHANGED_EVENT)!();
-  await until(() => statuses.get(STATUS_KEY) === "12% · 0% | 100% · 0%");
+  await until(() => statuses.get(STATUS_KEY) === "12% · 0% | 100% · 0% | 8%");
   events.get("session_shutdown")!();
   expect(subscribers.size).toBe(0);
   const count = notices.length;

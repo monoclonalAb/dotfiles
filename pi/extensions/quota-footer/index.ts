@@ -50,16 +50,24 @@ export function registerQuotaFooter(pi: ExtensionAPI, options: Options = {}): vo
       monitor.start();
     } else if (options.source) start(options.source);
     else {
-      publish({ "openai-codex": { status: "loading" }, anthropic: { status: "loading" } });
+      publish({
+        "openai-codex": { status: "loading" },
+        anthropic: { status: "loading" },
+        "google-ai-ultra": { status: "loading" },
+      });
       initializing = createAccountSource(ctx.modelRegistry).then(start)
-        .catch(() => publish({ "openai-codex": { status: "error", code: "cache" }, anthropic: { status: "error", code: "cache" } }));
+        .catch(() => publish({
+          "openai-codex": { status: "error", code: "cache" },
+          anthropic: { status: "error", code: "cache" },
+          "google-ai-ultra": { status: "error", code: "cache" },
+        }));
     }
   });
 
   pi.on("session_shutdown", stop);
 
   pi.registerCommand("usage", {
-    description: "Show usage and resets for all saved Codex/Claude accounts (no Spark)",
+    description: "Show usage and resets for all saved Codex/Claude/Gemini accounts (no Spark)",
     handler: async (_argument, ctx) => {
       if (ctx.mode !== "tui") return;
       const activeGeneration = generation;

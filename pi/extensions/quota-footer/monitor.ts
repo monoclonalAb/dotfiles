@@ -26,7 +26,16 @@ type AccountEntry = {
   checkedAt?: number;
 };
 const accountKey = (account: QuotaAccount) => `${account.provider}@${account.label ?? ""}`;
-const loading = (): States => ({ "openai-codex": { status: "loading" }, anthropic: { status: "loading" } });
+const loading = (): States => ({
+  "openai-codex": { status: "loading" },
+  anthropic: { status: "loading" },
+  "google-ai-ultra": { status: "loading" },
+});
+const cacheError = (): States => ({
+  "openai-codex": { status: "error", code: "cache" },
+  anthropic: { status: "error", code: "cache" },
+  "google-ai-ultra": { status: "error", code: "cache" },
+});
 /** The last read got no response at all (shown as offline, or a stale reading with that warning). */
 const offline = (state: QuotaState) =>
   state.status === "error" ? state.code === "network" : state.status === "ready" && state.warning === "network";
@@ -49,7 +58,7 @@ export function createAccountMonitor(options: Omit<MonitorOptions, "read"> & {
 
   function snapshot(): States {
     const result = loading();
-    if (listFailed) return { "openai-codex": { status: "error", code: "cache" }, anthropic: { status: "error", code: "cache" } };
+    if (listFailed) return cacheError();
     if (invalidated) return result;
     for (const account of accounts) {
       if (account.active) result[account.provider] = entries.get(accountKey(account))!.monitor.snapshot()[account.provider];
@@ -157,8 +166,9 @@ const ERRORS: Record<ErrorCode, string> = {
   cooldown: "waiting", cache: "cache unavailable",
 };
 
-function percentages(quota: Quota): string {
+function percentages(quota: Quota, provider: Provider): string {
   const percent = (value: number | undefined) => value === undefined ? "-" : `${Math.round(value)}%`;
+  if (provider === "google-ai-ultra") return `mo:${percent(quota.monthly?.usedPercent)}`;
   return `wk:${percent(quota.weekly?.usedPercent)} 5h:${percent(quota.fiveHour?.usedPercent)}`;
 }
 
@@ -182,8 +192,10 @@ export function statusText(states: States, theme?: StatusTheme, now = Date.now()
     if (state.status === "cooldown") return fg("dim", state.retryAt
       ? `wait ${Math.max(1, Math.ceil((state.retryAt - now) / 60_000))}m` : "waiting");
     if (state.status === "error") return fg("warning", ERRORS[state.code]);
-    const color = provider === "openai-codex" ? "accent" : "mdHeading";
-    const windows = [state.quota.weekly, state.quota.fiveHour]
+    const color = provider === "openai-codex" ? "accent"
+      : provider === "anthropic" ? "mdHeading"
+      : "mdLink";
+    const windows = [state.quota.monthly, state.quota.weekly, state.quota.fiveHour]
       .filter((window) => window !== undefined)
       .map((window) => fg(color, bold(`${Math.round(window.usedPercent)}%`)));
     const text = windows.length ? windows.join(fg("dim", " · ")) : fg("dim", "n/a");
@@ -216,8 +228,8 @@ export function detailText(states: States, now = Date.now(), rows?: DetailRow[])
       }
       continue;
     }
-    lines.push(`${title}: ${percentages(state.quota)} used`);
-    for (const [name, window] of [["Weekly", state.quota.weekly], ["5-hour", state.quota.fiveHour]] as const) {
+    lines.push(`${title}: ${percentages(state.quota, provider)} used`);
+    for (const [name, window] of [["Monthly", state.quota.monthly], ["Weekly", state.quota.weekly], ["5-hour", state.quota.fiveHour]] as const) {
       if (window?.resetsAt) {
         lines.push(`  ${name} reset: ${new Date(window.resetsAt).toLocaleString()}`);
       }
@@ -245,7 +257,7 @@ export interface MonitorOptions {
 /** Starts no resources until start(); owns every timer/request for exactly one TUI session. */
 export function createMonitor(options: MonitorOptions) {
   const now = options.now ?? Date.now;
-  const states: States = { "openai-codex": { status: "loading" }, anthropic: { status: "loading" } };
+  const states: States = loading();
   const flights = new Map<Provider, Promise<void>>();
   const controllers = new Set<AbortController>();
   let timer: ReturnType<typeof setInterval> | undefined;

@@ -15,8 +15,13 @@ Object.assign(process.env, { HOME: root, PATH: path, PI_CODING_AGENT_DIR: join(r
   PI_OFFLINE: '1', PI_TELEMETRY: '0', PI_SKIP_VERSION_CHECK: '1' });
 const requests = [];
 globalThis.fetch = async (url, init) => {
-  assert.equal(url, 'https://chatgpt.com/backend-api/wham/usage');
   assert.equal(init.method, 'GET');
+  if (url === 'https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota') {
+    assert.equal(init.headers.Authorization, 'Bearer ya29.gemini-main');
+    requests.push('gemini');
+    return Response.json({ remainingPercentage: 92, resetTime: '2027-01-01T08:00:00Z' });
+  }
+  assert.equal(url, 'https://chatgpt.com/backend-api/wham/usage');
   const account = init.headers['ChatGPT-Account-Id'];
   assert.ok(['main', 'work'].includes(account));
   requests.push(account);
@@ -45,8 +50,9 @@ test('native Pi loads the per-file symlink layout; /usage reads all accounts and
     }
     const token = account => `h.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account } })).toString('base64url')}.s`;
     const credential = account => ({ type: 'oauth', access: token(account), refresh: `refresh-${account}`, expires: Date.now() + 3_600_000, accountId: account });
+    const geminiCredential = { type: 'oauth', access: 'ya29.gemini-main', refresh: 'refresh-gemini', expires: Date.now() + 3_600_000 };
     const authPath = join(agentDir, 'auth.json');
-    const original = { 'openai-codex': credential('main'), 'openai-codex@work': credential('work') };
+    const original = { 'openai-codex': credential('main'), 'openai-codex@work': credential('work'), 'google-ai-ultra': geminiCredential };
     writeFileSync(authPath, JSON.stringify(original), { mode: 0o600 });
     const services = await sdk.createAgentSessionServices({
       cwd: root, agentDir, settingsManager: sdk.SettingsManager.inMemory(),
@@ -62,14 +68,15 @@ test('native Pi loads the per-file symlink layout; /usage reads all accounts and
       theme: { fg: (_color, text) => text, bold: text => text },
       setStatus: (key, value) => statuses.set(key, value), notify: text => notices.push(text),
     } });
-    await until(() => statuses.get('00-quota-footer') === '100% | /login');
-    assert.deepEqual(requests, ['main']);
+    await until(() => statuses.get('00-quota-footer') === '100% | /login | 8%');
+    assert.deepEqual([...requests].sort(), ['gemini', 'main']);
     await session.prompt('/usage');
     assert.match(notices.at(-1), /Codex \/ main \(active\): wk:- 5h:100% used/);
     assert.match(notices.at(-1), /Codex \/ work \(parked\): wk:- 5h:12% used/);
+    assert.match(notices.at(-1), /Gemini \/ main \(active\): mo:8% used/);
     assert.deepEqual(JSON.parse(readFileSync(authPath, 'utf8')), original, 'usage must not move credentials');
     await session.prompt('/accounts use openai-codex work');
-    await until(() => statuses.get('00-quota-footer') === '12% | /login');
+    await until(() => statuses.get('00-quota-footer') === '12% | /login | 8%');
     await session.prompt('/usage');
     assert.match(notices.at(-1), /Codex \/ main \(parked\): wk:- 5h:100% used/);
     assert.match(notices.at(-1), /Codex \/ work \(active\): wk:- 5h:12% used/);

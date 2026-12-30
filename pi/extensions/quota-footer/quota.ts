@@ -9,9 +9,13 @@ import { AccountStore, normalizeLabel, parkedKey } from "../quota-router/account
 import type { createRuntimeBackend, createStateStore } from "../quota-router/backend.ts";
 import type { AccountSource, QuotaAccount } from "./monitor.ts";
 
-export const PROVIDERS = ["openai-codex", "anthropic"] as const;
+export const PROVIDERS = ["openai-codex", "anthropic", "google-ai-ultra"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-export const LABELS: Record<Provider, string> = { "openai-codex": "Codex", anthropic: "Claude" };
+export const LABELS: Record<Provider, string> = {
+  "openai-codex": "Codex",
+  anthropic: "Claude",
+  "google-ai-ultra": "Gemini",
+};
 export const POLL_MS = 5 * 60_000;
 export const TIMEOUT_MS = 15_000;
 export const SHARED_ANTHROPIC_THROTTLE_MS = 15 * 60_000;
@@ -34,6 +38,10 @@ const ENDPOINTS: Record<Provider, { base: string; usage: string }> = {
     base: "https://api.anthropic.com",
     usage: "https://api.anthropic.com/api/oauth/usage",
   },
+  "google-ai-ultra": {
+    base: "https://generativelanguage.googleapis.com/v1beta",
+    usage: "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
+  },
 };
 
 export interface WindowUsage {
@@ -41,6 +49,7 @@ export interface WindowUsage {
   resetsAt?: number;
 }
 export interface Quota {
+  monthly?: WindowUsage;
   weekly?: WindowUsage;
   fiveHour?: WindowUsage;
 }
@@ -112,6 +121,20 @@ export function parseClaude(value: unknown): Quota {
     if (parsed) result[target] = parsed;
   }
   return result;
+}
+
+/** Pooled monthly third-party allowance; per-model shares are intentionally omitted. */
+export function parseGeminiUltra(value: unknown): Quota {
+  const root = object(value);
+  if (!root || !("remainingPercentage" in root)) throw new QuotaError("response");
+  const remaining = root.remainingPercentage;
+  if (remaining === undefined || remaining === null) return {};
+  if (typeof remaining !== "number" || !Number.isFinite(remaining) || remaining < 0 || remaining > 100) {
+    throw new QuotaError("response");
+  }
+  const used = Math.round((100 - remaining) * 100) / 100;
+  const parsed = windowUsage(used, typeof root.resetTime === "string" ? Date.parse(root.resetTime) : undefined);
+  return parsed ? { monthly: parsed } : {};
 }
 
 export type Registry = Pick<ExtensionContext["modelRegistry"], "getProvider" | "getProviderAuth">;
@@ -309,16 +332,16 @@ async function readSharedUsage(directory: string, scope: string, now: number): P
 
 /** Recheck at display/fallback time too: a deadline can cross a reset or the age limit. */
 export function unexpiredReading(reading: QuotaReading, now: number): QuotaReading | undefined {
-  const { weekly, fiveHour, ...metadata } = reading;
+  const { monthly, weekly, fiveHour, ...metadata } = reading;
   if (metadata.fetchedAt === undefined || now < metadata.fetchedAt
     || now - metadata.fetchedAt >= MAX_CACHE_AGE_MS) return undefined;
   const quota: Quota = {};
   let expired = false;
-  for (const [key, window] of [["weekly", weekly], ["fiveHour", fiveHour]] as const) {
+  for (const [key, window] of [["monthly", monthly], ["weekly", weekly], ["fiveHour", fiveHour]] as const) {
     if (window?.resetsAt && window.resetsAt <= now) expired = true;
     else if (window) quota[key] = window;
   }
-  if (expired && !quota.weekly && !quota.fiveHour) return undefined;
+  if (expired && !quota.monthly && !quota.weekly && !quota.fiveHour) return undefined;
   return { ...metadata, ...quota, stale: expired || metadata.stale };
 }
 
@@ -461,13 +484,17 @@ export function createQuotaReader(
     signal.throwIfAborted();
     if (!auth) throw new QuotaError("login");
     if (auth.baseUrl && auth.baseUrl.replace(/\/$/, "") !== endpoint.base) throw new QuotaError("unsupported");
-    const token = auth.apiKey;
+    const authHeader = auth.headers?.Authorization ?? auth.headers?.authorization;
+    const bearer = authHeader?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const token = provider === "google-ai-ultra" ? (bearer ?? auth.apiKey) : auth.apiKey;
     if (!token) throw new QuotaError("oauth");
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     if (provider === "openai-codex") headers["ChatGPT-Account-Id"] = accountId(token);
-    else {
+    else if (provider === "anthropic") {
       if (!token.startsWith("sk-ant-oat")) throw new QuotaError("oauth");
       headers["anthropic-beta"] = "oauth-2025-04-20";
+    } else {
+      if (!token.startsWith("ya29.")) throw new QuotaError("oauth");
     }
     const root = provider === "anthropic" ? options.throttleDir : undefined;
     const interval = options.minIntervalMs ?? SHARED_ANTHROPIC_THROTTLE_MS;
@@ -538,7 +565,9 @@ export function createQuotaReader(
       }
       const value = await jsonBody(response, signal);
       signal.throwIfAborted();
-      const quota = provider === "openai-codex" ? parseCodex(value) : parseClaude(value);
+      const quota = provider === "openai-codex" ? parseCodex(value)
+        : provider === "anthropic" ? parseClaude(value)
+        : parseGeminiUltra(value);
       const fetchedAt = now();
       if (!lease) return { ...quota, fetchedAt };
       const retryAt = await lease.release(0, { version: 1, scope, snapshot: { quota, fetchedAt } });

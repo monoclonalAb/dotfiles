@@ -394,14 +394,19 @@ describe("runtime backend against the installed Pi credential store", () => {
 });
 
 function quotaCredential(id: string, provider = "openai-codex", expired = false): Credential {
-  const token = provider === "anthropic" ? `sk-ant-oat-${id}` : `h.${Buffer.from(JSON.stringify({
-    "https://api.openai.com/auth": { chatgpt_account_id: id },
-  })).toString("base64url")}.s`;
+  const token = provider === "anthropic" ? `sk-ant-oat-${id}`
+    : provider === "google-ai-ultra" ? `ya29.${id}`
+    : `h.${Buffer.from(JSON.stringify({
+      "https://api.openai.com/auth": { chatgpt_account_id: id },
+    })).toString("base64url")}.s`;
   return { type: "oauth", access: token, refresh: `refresh-${id}`, expires: expired ? 1 : Date.now() + 3_600_000, accountId: id } as Credential;
 }
 async function quotaFixture(root: string, refresh?: (credential: any, signal: AbortSignal) => Promise<any>) {
-  const bases = ["openai-codex", "anthropic"].map((id) => ({
-    id, name: id, baseUrl: id === "anthropic" ? "https://api.anthropic.com" : "https://chatgpt.com/backend-api",
+  const bases = ["openai-codex", "anthropic", "google-ai-ultra"].map((id) => ({
+    id, name: id,
+    baseUrl: id === "anthropic" ? "https://api.anthropic.com"
+      : id === "google-ai-ultra" ? "https://generativelanguage.googleapis.com/v1beta"
+      : "https://chatgpt.com/backend-api",
     auth: { oauth: { name: id, isSubscription: true, login: async () => { throw new Error("no login"); },
       refresh: refresh ?? (async (credential: any) => ({ ...credential, expires: Date.now() + 3_600_000 })),
       toAuth: async (credential: any) => ({ apiKey: credential.access }),
@@ -420,6 +425,7 @@ async function quotaFixture(root: string, refresh?: (credential: any, signal: Ab
       const headers = init.headers as any;
       requests.push({ url, headers });
       return Response.json(url.includes("anthropic") ? { seven_day: { utilization: headers.Authorization.endsWith("main") ? 90 : 20 } }
+        : url.includes("generativelanguage") ? { remainingPercentage: 92 }
         : { rate_limit: { primary_window: { limit_window_seconds: 18000, used_percent: headers["ChatGPT-Account-Id"] === "main" ? 100 : 12 } } });
     },
   });
@@ -435,12 +441,14 @@ describe("all-account quota reader through the installed Pi store", () => {
       const initial = {
         "openai-codex": quotaCredential("main"), "openai-codex@work": quotaCredential("work", "openai-codex", true),
         anthropic: quotaCredential("main", "anthropic"), "anthropic@other": quotaCredential("other", "anthropic"),
+        "google-ai-ultra": quotaCredential("main", "google-ai-ultra"),
       };
       for (const [id, credential] of Object.entries(initial)) await f.backend.swap(id, credential);
       const accounts = await f.source.list();
       expect(accounts).toEqual([
         { provider: "openai-codex", label: "main", active: true }, { provider: "openai-codex", label: "work", active: false },
         { provider: "anthropic", label: "main", active: true }, { provider: "anthropic", label: "other", active: false },
+        { provider: "google-ai-ultra", label: "main", active: true },
       ]);
       const values = [];
       for (const account of accounts) values.push(await f.source.read(account, new AbortController().signal));
@@ -448,6 +456,7 @@ describe("all-account quota reader through the installed Pi store", () => {
       expect(values[1]).toMatchObject({ fiveHour: { usedPercent: 12 } });
       expect(values[2]).toMatchObject({ weekly: { usedPercent: 90 } });
       expect(values[3]).toMatchObject({ weekly: { usedPercent: 20 } });
+      expect(values[4]).toMatchObject({ monthly: { usedPercent: 8 } });
       expect(refreshes).toBe(1);
       expect(await f.backend.read("openai-codex")).toEqual(initial["openai-codex"]);
       expect(await f.backend.read("openai-codex@work")).toMatchObject({ refresh: "rotated" });
@@ -461,7 +470,7 @@ describe("all-account quota reader through the installed Pi store", () => {
         expect(statSync(path).mode & 0o777).toBe(0o600);
         expect(readFileSync(path, "utf8")).not.toMatch(/sk-ant|refresh-|main|other/);
       }
-      expect(f.requests).toHaveLength(4);
+      expect(f.requests).toHaveLength(5);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
