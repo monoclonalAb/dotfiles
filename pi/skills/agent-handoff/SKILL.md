@@ -1,6 +1,6 @@
 ---
 name: agent-handoff
-description: Write or resume a structured handoff note when work moves between OMP conversations or Herdr panes — "hand off this session", "write a handoff note", "resume from handoff", or ending a session whose remaining work another conversation will pick up. Not for durable project facts (use the owning repository's docs).
+description: Write or resume a structured handoff note when work moves between Pi conversations or Herdr panes — "hand off this session", "write a handoff note", "resume from handoff", or ending a session whose remaining work another conversation will pick up. Not for durable project facts (use the owning repository's docs).
 ---
 
 # Agent handoff

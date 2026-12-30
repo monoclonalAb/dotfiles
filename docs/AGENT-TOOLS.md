@@ -461,6 +461,10 @@ The global servers:
   shows as yours with no extra line. Drafts (`slack_send_message_draft`) still go
   through Slack's server; you send them yourself. A Pi started before this change
   keeps the old tools until `/reload`.
+- **little-404-lads** connects to `errors-mcp.ts` on `little-404-lads-agent` over
+  IAP SSH, turned off (`"enabled": false`) so non-triage sessions do not open an
+  SSH tunnel at startup. Enable it in `/mcp` when investigating triage issues;
+  `/watch` connects on its own without enabling this server.
 
 ## OMP
 
@@ -483,10 +487,11 @@ Ported from Pi on 2026-10-20; the two files are maintained separately.
 [`omp/mcp.json`](../omp/mcp.json) is an opt-in catalogue. Globally enabled: the
 read-only `gcloud` and `gcp-observability`, local
 [`workspace-context`](../lib/workspace-context-mcp/README.md), and the servers
-ported from `pi/mcp.json` (`linear`, `notion`, `exa`, `firecrawl`, `paper`,
-`beacon`); `browser-use` is listed but off, since OMP has its own `browser`.
-OMP keeps its own OAuth sign-ins: run `/mcp reauth <name>` once for linear,
-notion and firecrawl. Everything else is disabled. This
+ported from `pi/mcp.json` (`exa`, `firecrawl`, `paper`, `beacon`); `linear`,
+`notion` and `browser-use` are listed but off (`browser-use` because OMP has its
+own `browser`).
+OMP keeps its own OAuth sign-ins: run `/mcp reauth <name>` once for firecrawl
+(and for linear or notion if enabled). Everything else is disabled. This
 repository enables Context7, DeepWiki and grep.app in
 [`.omp/mcp.json`](../.omp/mcp.json).
 
@@ -577,7 +582,7 @@ trace lookup.
   pointers, deployed with `dotfiles-link --repo ~/dotfiles-work`. Its own
   README lists what is there.
 - **Skill scope:** keep only cross-repository skills in `pi/skills/`:
-  `agent-handoff`, `pr`, `repo-recon`, `socratic-tutor` and `visual-verify`.
+  `agent-handoff`, `pr` and `socratic-tutor`.
   [`socratic-tutor`](../pi/skills/socratic-tutor/SKILL.md) is Jane Street's
   skill from [`janestreet/agent_skills`](https://github.com/janestreet/agent_skills),
   unchanged from commit `7c6715c`, with its MIT
@@ -589,7 +594,9 @@ trace lookup.
   `/skill` (for example `lintmax`, `kpi-tracking` and
   `perform-dangerous-action`). The former `pi/scoped-skills/` copies of those
   skills, `gcp-investigate`, `llm-eval`, `omp-repo-setup` and
-  `secret-sast-sweep` were removed on 2026-11-26 after almost no use.
+  `secret-sast-sweep` were removed on 2026-11-26 after almost no use;
+  `repo-recon` and `visual-verify` were removed on 2026-12-30 after zero
+  non-dotfiles uses.
 - **Custom subagents:** `~/.omp/agent/agents/*.md` and `<cwd>/.omp/agents/*.md`.
   Required frontmatter: `name`, `description`; optional: `tools`, `spawns`,
   `model`, `thinking-level`, `autoloadSkills`, `prewalk`, `advisor`. Bundled
