@@ -1,8 +1,8 @@
 {
-  "lastChangelogVersion": "1.11.0",
+  "lastChangelogVersion": "1.12.0",
   "theme": "light/dark",
-  "defaultProvider": "deepseek",
-  "defaultModel": "deepseek-flash",
+  "defaultProvider": "google-vertex",
+  "defaultModel": "gemini-4-neon",
   "defaultThinkingLevel": "xhigh",
   "transport": "auto",
   "tuiMode": "fullscreen",
@@ -10,12 +10,12 @@
     "enabled": true
   },
   "enabledModels": [
-    "anthropic/claude-opus-5-5",
     "google-vertex/gemini-4-neon",
     "openai-codex/gpt-6.3-astra",
     "chutes/dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
     "openai-codex/gpt-6.2-sol",
-    "deepseek/deepseek-flash"
+    "deepseek/deepseek-flash",
+    "anthropic/claude-opus-5-5"
   ],
   "images": {
     "blockImages": false

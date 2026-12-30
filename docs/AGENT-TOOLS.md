@@ -27,10 +27,7 @@ run `/reload` in open sessions after editing it.
 LithosAI's OpenAI-compatible API. It is not in the `Ctrl+P` cycle; choose it with
 `/model`, where [`pi/settings.json`](../pi/settings.json) pins it to max reasoning.
 DeepSeek V4.1 Flash on DeepSeek's own API (`deepseek/deepseek-flash`, built into
-Pi) is in `enabledModels` at high reasoning. It is the startup default for now
-while in China (`defaultProvider` `deepseek`, `defaultModel` `deepseek-flash`);
-to make Opus 5.5 the startup default again, set `defaultProvider` back to
-`anthropic` and `defaultModel` to `claude-opus-5-5`. The API key comes from the
+Pi) is in `enabledModels` at high reasoning. The LithosAI API key comes from the
 macOS keychain item `lithosai`; keep its value out of
 this repository. To pick another model for one session:
 
@@ -53,8 +50,9 @@ and run `security add-generic-password -U -a pi -s chutes -w` in a terminal.
 Paste the key at the hidden password prompt, not on the command line. Pi leaves
 reasoning effort at the provider default.
 
-Gemini 4 Neon (`google-vertex/gemini-4-neon`, built into Pi since 1.6.0) is in
-the `Ctrl+P` cycle, in Gemini 4 Carbon's former place, and starts at medium
+Gemini 4 Neon (`google-vertex/gemini-4-neon`, built into Pi since 1.6.0) is the
+startup default (`defaultProvider` `google-vertex`, `defaultModel`
+`gemini-4-neon`, first in `enabledModels`), and starts at medium
 reasoning. High is the highest level that works: Pi 1.6.0 also offers xhigh but
 stops with "Unsupported Google thinking level mapping" before sending. It goes
 through Vertex AI, not a Gemini API key, because Google for Startups Cloud
