@@ -93,9 +93,14 @@ test("empty, loading and error states remain labelled and never acquire healthy 
     "google-ai-ultra": { status: "error", code: "login" },
   }, markedTheme);
   expect(text).toContain("<dim>n/a</dim>");
-  expect(text).toContain("<warning>offline</warning>");
+  expect(text).toContain("<dim>—</dim>");
   expect(text).toContain("<warning>/login</warning>");
   expect(text).not.toContain("<success>");
+  expect(statusText({
+    "openai-codex": { status: "error", code: "oauth" },
+    anthropic: { status: "error", code: "timeout" },
+    "google-ai-ultra": { status: "error", code: "rate-limit" },
+  }, markedTheme)).toBe("<warning>/login</warning><dim> | </dim><dim>—</dim><dim> | </dim><dim>—</dim>");
   expect(statusText({
     "openai-codex": { status: "loading" },
     anthropic: { status: "loading" },
@@ -160,7 +165,8 @@ test("provider failure does not blank the other providers or leak errors", async
   });
   h.emit("session_start");
   await h.commands.get("usage").handler("", h.ctx);
-  expect(h.statuses.get(STATUS_KEY)).toBe("31% | offline | 8%");
+  expect(h.statuses.get(STATUS_KEY)).toBe("31% | — | 8%");
+  expect(h.notices.join("\n")).toContain("Claude: offline");
   expect(h.notices.join("\n")).not.toMatch(/SECRET|private@/);
 });
 
@@ -193,7 +199,7 @@ test("an initially throttled provider is not left looking like an in-flight requ
   cleanups.push(monitor.stop);
   monitor.start();
   await monitor.refresh();
-  expect(statusText(monitor.snapshot())).toBe("31% | waiting | 31%");
+  expect(statusText(monitor.snapshot())).toBe("31% | — | 31%");
   expect(detailText(monitor.snapshot())).toContain("Claude: waiting for a shared usage reading (not a subscription limit)");
 });
 
@@ -227,7 +233,8 @@ test.each(["age", "reset"])("a cached preview crossing its %s boundary during a 
   cleanups.push(monitor.stop);
   monitor.start();
   await monitor.refresh();
-  expect(statusText(monitor.snapshot(), undefined, now)).toBe("timeout | timeout | timeout");
+  expect(statusText(monitor.snapshot(), undefined, now)).toBe("— | — | —");
+  expect(detailText(monitor.snapshot(), now)).toContain("Claude: timeout");
 });
 
 test("rendering rechecks cache age and resets without relabeling old windows as current", () => {
@@ -235,7 +242,7 @@ test("rendering rechecks cache age and resets without relabeling old windows as 
     quota: { weekly: { usedPercent: 14 }, fiveHour: { usedPercent: 88, resetsAt: 2000 } } } };
   expect(statusText(states, undefined, 2000)).toBe("31% | 14%* | 8%");
   expect(detailText(states, 2000)).toContain("Claude: wk:14% 5h:- used");
-  expect(statusText(states, undefined, 1000 + MAX_CACHE_AGE_MS)).toBe("31% | waiting | 8%");
+  expect(statusText(states, undefined, 1000 + MAX_CACHE_AGE_MS)).toBe("31% | — | 8%");
 });
 
 test("cold-cache retry has a countdown and cannot keep the previous login's values", async () => {
@@ -249,7 +256,7 @@ test("cold-cache retry has a countdown and cannot keep the previous login's valu
   monitor.start();
   await monitor.refresh();
   await monitor.refresh();
-  expect(statusText(monitor.snapshot(), undefined, 1000)).toBe("n/a | wait 12m | n/a");
+  expect(statusText(monitor.snapshot(), undefined, 1000)).toBe("n/a | — | n/a");
   expect(detailText(monitor.snapshot(), 1000)).toContain("Retry in 12m.");
 });
 
@@ -294,7 +301,8 @@ test("deadlines produce visible timeouts and shutdown cancels in-flight requests
   monitor.start();
   await monitor.refresh();
   expect(signals.every((signal) => signal.aborted)).toBe(true);
-  expect(statusText(monitor.snapshot())).toBe("timeout | timeout | timeout");
+  expect(statusText(monitor.snapshot())).toBe("— | — | —");
+  expect(detailText(monitor.snapshot())).toContain("Claude: timeout");
   monitor.stop();
   const count = publications.length;
   await monitor.refresh();

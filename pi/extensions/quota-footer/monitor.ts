@@ -36,9 +36,12 @@ const cacheError = (): States => ({
   anthropic: { status: "error", code: "cache" },
   "google-ai-ultra": { status: "error", code: "cache" },
 });
-/** The last read got no response at all (shown as offline, or a stale reading with that warning). */
-const offline = (state: QuotaState) =>
-  state.status === "error" ? state.code === "network" : state.status === "ready" && state.warning === "network";
+const QUICK_RETRY_CODES = new Set<ErrorCode>(["network", "timeout"]);
+/** The last read got no response in time (offline or timed out); retry soon instead of waiting a whole poll. */
+const quickRetry = (state: QuotaState) =>
+  state.status === "error"
+    ? QUICK_RETRY_CODES.has(state.code)
+    : state.status === "ready" && state.warning !== undefined && QUICK_RETRY_CODES.has(state.warning);
 
 /** One single-flight/backoff state per account; only active accounts poll quota endpoints. */
 export function createAccountMonitor(options: Omit<MonitorOptions, "read"> & {
@@ -112,8 +115,8 @@ export function createAccountMonitor(options: Omit<MonitorOptions, "read"> & {
     await Promise.all(selected.map(async (account) => {
       const entry = entries.get(accountKey(account))!;
       const interval = options.intervalMs ?? POLL_MS;
-      // Retry soon after an offline read (e.g. just after waking) instead of a whole poll later.
-      const due = offline(entry.monitor.snapshot()[account.provider]) ? Math.min(OFFLINE_RETRY_MS, interval) : interval;
+      // Retry soon after an offline or timed-out read (e.g. just after waking) instead of a whole poll later.
+      const due = quickRetry(entry.monitor.snapshot()[account.provider]) ? Math.min(OFFLINE_RETRY_MS, interval) : interval;
       if (!all && entry.checkedAt !== undefined && now() - entry.checkedAt < due) return;
       entry.checkedAt = now();
       await entry.monitor.refresh();
@@ -189,9 +192,12 @@ export function statusText(states: States, theme?: StatusTheme, now = Date.now()
   return PROVIDERS.map((provider) => {
     const state = currentState(states[provider], now);
     if (state.status === "loading") return fg("dim", "…");
-    if (state.status === "cooldown") return fg("dim", state.retryAt
-      ? `wait ${Math.max(1, Math.ceil((state.retryAt - now) / 60_000))}m` : "waiting");
-    if (state.status === "error") return fg("warning", ERRORS[state.code]);
+    if (state.status === "cooldown") return fg("dim", "—");
+    if (state.status === "error") {
+      return state.code === "login" || state.code === "oauth"
+        ? fg("warning", "/login")
+        : fg("dim", "—");
+    }
     const color = provider === "openai-codex" ? "accent"
       : provider === "anthropic" ? "mdHeading"
       : "mdLink";

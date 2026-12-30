@@ -116,7 +116,7 @@ test("metadata polling notices another session's switch without querying parked 
   expect(f.calls).not.toContain("anthropic/other");
 });
 
-test("an offline read retries after a minute; an unavailable one waits for the next poll", async () => {
+test("offline and timed-out reads retry after a minute; an unavailable one waits for the next poll", async () => {
   let failure: QuotaError | undefined = new QuotaError("network");
   const f = fixture(async (account) => {
     if (account.provider === "anthropic" && failure) throw failure;
@@ -124,16 +124,21 @@ test("an offline read retries after a minute; an unavailable one waits for the n
   }, 10);
   const reads = (id: string) => f.calls.filter((call) => call === id).length;
   f.monitor.start();
-  await until(() => f.publications.at(-1) === "12% | offline | 12%");
+  await until(() => f.publications.at(-1) === "12% | — | 12%");
+  expect(f.monitor.details()).toContain("Claude / main (active): offline");
   await sleep(30);
   expect(reads("anthropic/main")).toBe(1);
+  failure = new QuotaError("timeout");
+  f.advance(OFFLINE_RETRY_MS);
+  await until(() => reads("anthropic/main") === 2);
+  expect(f.monitor.details()).toContain("Claude / main (active): timeout");
   failure = new QuotaError("response");
   f.advance(OFFLINE_RETRY_MS);
-  await until(() => f.publications.at(-1) === "12% | unavailable | 12%");
-  expect(reads("anthropic/main")).toBe(2);
+  await until(() => reads("anthropic/main") === 3);
+  expect(f.monitor.details()).toContain("Claude / main (active): unavailable");
   f.advance(OFFLINE_RETRY_MS);
   await sleep(30);
-  expect(reads("anthropic/main")).toBe(2);
+  expect(reads("anthropic/main")).toBe(3);
   expect(reads("openai-codex/main")).toBe(1);
 });
 

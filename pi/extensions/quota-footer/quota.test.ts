@@ -403,6 +403,24 @@ describe("shared Claude cache", () => {
     });
   });
 
+  test("an aborted Claude fetch holds the shared throttle for a minute, not 15 minutes", async () => {
+    await withSharedCache(async (c) => {
+      const controller = new AbortController();
+      c.response = async () => {
+        controller.abort(new Error("timeout"));
+        return new Promise(() => {});
+      };
+      await expect(c.reader()("anthropic", controller.signal)).rejects.toBeDefined();
+      c.now += OFFLINE_RETRY_MS - 1;
+      await expect(c.reader()("anthropic", signal())).rejects.toMatchObject({ code: "cooldown" });
+      expect(c.calls).toBe(1);
+      c.now += 1;
+      c.response = async () => Response.json({ seven_day: { utilization: 16 } });
+      expect((await c.reader()("anthropic", signal()))?.weekly?.usedPercent).toBe(16);
+      expect(c.calls).toBe(2);
+    });
+  });
+
   test("cold 429 is shared across new readers and manual refreshes", async () => {
     await withSharedCache(async (c) => {
       c.response = async () => new Response(null, { status: 429, headers: { "retry-after": "1200" } });

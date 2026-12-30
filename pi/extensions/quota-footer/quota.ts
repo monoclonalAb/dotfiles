@@ -581,14 +581,14 @@ export function createQuotaReader(
           ...(safe.code !== "login" && shared?.snapshot ? { snapshot: shared.snapshot } : {}),
         };
         const retryAt = await lease.release(cooldownMs, failed,
-          safe.code === "network" ? OFFLINE_RETRY_MS : undefined);
+          safe.code === "network" || safe.code === "timeout" ? OFFLINE_RETRY_MS : undefined);
         const cached = cachedReading(failed, now(), interval, retryAt);
         if (cached) return cached;
         throw new QuotaError(safe.code, retryAt - now());
       }
       throw safe;
     } finally {
-      await lease?.release(cooldownMs);
+      await lease?.release(cooldownMs, undefined, signal.aborted ? OFFLINE_RETRY_MS : undefined);
     }
   };
 }
