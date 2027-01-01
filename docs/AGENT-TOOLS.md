@@ -50,21 +50,16 @@ and run `security add-generic-password -U -a pi -s chutes -w` in a terminal.
 Paste the key at the hidden password prompt, not on the command line. Pi leaves
 reasoning effort at the provider default.
 
-Gemini 4 Neon (`google-vertex/gemini-4-neon`, built into Pi since 1.6.0) is the
-startup default (`defaultProvider` `google-vertex`, `defaultModel`
-`gemini-4-neon`, first in `enabledModels`), and starts at medium
-reasoning. High is the highest level that works: Pi 1.6.0 also offers xhigh but
-stops with "Unsupported Google thinking level mapping" before sending. It goes
-through Vertex AI, not a Gemini API key, because Google for Startups Cloud
-credits sit on a Cloud billing account and cover Gemini on Vertex; whether they
-cover AI Studio API-key usage is unclear. Sign in with `/login google-vertex`,
-choose Application Default Credentials, and enter a project linked to the
-credited billing account with location `global`. The project ID is stored in
-`~/.pi/agent/auth.json`, not here. Gemini 4 Carbon
-(`google-vertex/gemini-4-carbon`) is also built in and stays available from
-`/model`, also starting at medium; its thinking blocks arrive as Google's
-summariser's working notes ("Thinking Process: 1. Analyze the Request…"), shown
-as they arrive. Neon's do not.
+Gemini 4 Neon (`google-ai-ultra/gemini-4-neon`) is the startup default and
+first in the `Ctrl+P` cycle. Gemini 4 Carbon (`google-ai-ultra/gemini-4-carbon`)
+is available from `/model`. Both start at medium reasoning.
+
+Sign in with `/login google-ai-ultra` using the account with the Ultra plan.
+Pi uses the plan's monthly allowance, not Vertex AI or Cloud credits. Google
+ends the sign-in after seven days and may log and review prompts and responses
+under its [Unpaid Services terms](https://ai.google.dev/gemini-api/terms#unpaid-services).
+Resumed sessions keep their previous model. To switch one to Ultra, run
+`/model google-ai-ultra/gemini-4-neon`.
 
 GPT-6.3 Astra on Codex (`openai-codex/gpt-6.3-astra`) is in the `Ctrl+P` cycle at
 high reasoning. A `modelOverrides` entry in `pi/models.json` raises its context
