@@ -173,8 +173,9 @@ All on 2026-11-04, repository root, unless noted.
   Tasks (form, named worktree Space, single Pi tab, Pi replied), task title label
   ("Reload session"). All test Spaces, terminals, the worktree and its Pi session
   folder were removed afterwards.
-- Live pull requests: ckc-de04 worktrees showed `#264` open (green), `#265` draft
-  (grey), `#266` merged (purple) with icons; closed Spaces left the cache.
+- Live pull requests: a work repository's worktrees showed `#264` open
+  (green), `#265` draft (grey), `#266` merged (purple) with icons; closed Spaces
+  left the cache.
 - `herdr-import --dry-run` (real session) and
   `herdr-import --workspace w3N --shells-only --state /tmp/…` — one Space,
   three panes in the saved split, Personal; closed afterwards.

@@ -88,7 +88,7 @@ workspace-context-mcp index                       # one line per repository with
 workspace-context-mcp tools                       # tool names and descriptions
 workspace-context-mcp call list_repositories '{"tier":"Tier 1"}'
 workspace-context-mcp call find_repositories_by_stack VaultRE
-workspace-context-mcp call get_related_de_context RayWhite-DE04
+workspace-context-mcp call get_related_de_context Acme-DE04
 workspace-context-mcp call search_workspace '{"query":"replay harness","scope":"all"}'
 ```
 
@@ -114,7 +114,7 @@ absent.
 - Heuristic, not semantic: stack tags come from a fixed dependency map plus
   file markers; unknown dependencies remain searchable by name.
 - Customer grouping uses the name prefix before the first `-`/`_`
-  (`RayWhite-DE04` → `raywhite`); the key is returned so callers can judge.
+  (`Acme-DE04` → `acme`); the key is returned so callers can judge.
 - Catalogue tiers and cards are read from the workspace layer as written;
   the server does not update them (see the DE root `AGENTS.md` maintenance rules).
 - No writes, no network, no persistent cache, no background daemon.

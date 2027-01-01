@@ -76,7 +76,7 @@ items 1-9 of Devin Review (artifact `2026-11-21-devin-review-flow`):
 - **Credentials:** Herdr runs programs with the person's real login, and the
   person's git config lends GitHub credentials through `gh auth git-credential`.
   Agents started by Review mode get their own empty git and `gh` setup.
-- **GitHub:** diffs over 20,000 lines are refused by the API (ckc-de04 #293);
+- **GitHub:** diffs over 20,000 lines are refused by the API (a work-repo PR);
   a blobless local clone built that diff (24,810 lines) in 6 s. One pending
   review per person per PR (second create refused, HTTP 422). Authors cannot
   approve their own PRs. Fine-grained tokens cannot write to repos where the
@@ -131,7 +131,7 @@ state; "approved" alone never shows as Ready to merge.
 base and base branch (the snapshot id); per-file diffs read in bounded pieces;
 too-large placeholder. Files view with Viewed ticks.
 Done: files and per-file +/- equal `gh pr view --json files` on
-raywhite-ai #486 and ckc-de04 #293 (119 files); tests on a made-up repo for a PR
+two work-repo PRs (one of 119 files); tests on a made-up repo for a PR
 over 8 MiB, one oversized file, and a push while the snapshot loads.
 
 **Step 4 — Overview and guided tour (items 2, 3).** Waits for step 3.
@@ -309,8 +309,8 @@ Rules:
    only then runs the write with that token; never fall back to Eric's login,
    echo the token, put it in a prompt or pass it to an agent. Eric's sandbox
    approvals use his normal login explicitly, never through that helper. Credential checks report pass/fail only. Model runs read
-   only public PRs and sandbox PRs; work-repo PRs (raywhite-ai #486, ckc-de04
-   #293) are used for file counts, not sent to a model, unless Eric approves.
+   only public PRs and sandbox PRs; work-repo PRs are used for file counts, not
+   sent to a model, unless Eric approves.
 9. **Cost and time:** the goal budget excludes cache reads and `pi-agent`
    subprocesses, so also: at most 3 review rounds per PR, tour runs of at most 5
    minutes and 5 per step, CI waits of at most 20 minutes and never past the deadline, and every reviewer or
